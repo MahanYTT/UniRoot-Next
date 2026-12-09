@@ -9,6 +9,7 @@
 [![KernelSU-Next](https://img.shields.io/badge/KernelSU--Next-v3.4.2%20(33355--5)-7c3aed?style=for-the-badge)](https://github.com/KernelSU-Next/KernelSU-Next)
 [![Android GKI](https://img.shields.io/badge/GKI%20Kernels-5.10%20%E2%80%93%206.18%20(Android%2012%E2%80%9317)-0284c7?style=for-the-badge)](https://github.com/MahanYTT/UniRoot-Next)
 [![Samsung KDP/DEFEX](https://img.shields.io/badge/Samsung-KDP%20%2B%20DEFEX%20Bypass-ea580c?style=for-the-badge)](https://github.com/MahanYTT/UniRoot-Next)
+[![License: MIT](https://img.shields.io/badge/License-MIT%20(Credit%20Required)-14b8a6?style=for-the-badge)](LICENSE)
 
 <p align="center">
   <a href="https://github.com/MahanYTT/UniRoot-Next/releases/latest"><b>⬇️ Download Latest APK</b></a> •
@@ -169,6 +170,12 @@ cd UniRoot-Next
 ```
 
 The signed release APK will be output to `app/build/outputs/apk/release/app-release.apk`.
+
+---
+
+## 📄 License & Attribution
+
+Licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 MahanYTT`). You are free to use, modify, fork, and redistribute this code, provided that visible credit and the original copyright notice attributing **[MahanYTT](https://github.com/MahanYTT)** ([MahanYTT/UniRoot-Next](https://github.com/MahanYTT/UniRoot-Next)) are preserved in all copies or substantial portions of the project.
 
 ---
 

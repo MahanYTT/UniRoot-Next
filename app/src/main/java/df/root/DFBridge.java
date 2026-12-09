@@ -1,15 +1,20 @@
 package df.root;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.net.IpSecAlgorithm;
 import android.net.IpSecManager;
 import android.net.IpSecTransform;
+
+import dalvik.system.PathClassLoader;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.security.SecureRandom;
@@ -26,15 +31,76 @@ import java.security.SecureRandom;
 public final class DFBridge {
 
     private static String loadedLib = null;
+    private static String isolatedLib = null;
+    private static Method isolatedNativeRunAll = null;
 
     private DFBridge() {}
 
-    /** Loads the flavor-matching native engine (same JNI symbol in both). */
+    /**
+     * Loads the flavor-matching native engine. Both libexp.so and libexpnext.so
+     * export Java_df_root_DFBridge_nativeRunAll, so the first flavor binds directly
+     * in the app ClassLoader, while a live in-session switch to the opposite flavor
+     * delegates nativeRunAll through an isolated child PathClassLoader so ART binds
+     * the second .so cleanly without requiring an app restart.
+     */
     public static synchronized void load(boolean next) {
         String want = next ? "expnext" : "exp";
-        if (want.equals(loadedLib)) return;
-        System.loadLibrary(want);
-        loadedLib = want;
+        if (loadedLib == null) {
+            System.loadLibrary(want);
+            loadedLib = want;
+        }
+    }
+
+    private static synchronized int invokeNativeEngine(
+            Context context, boolean next, IReporter reporter, int encapPort, int spi,
+            byte[] aesCbcKey, byte[] hmacKey, int icvLen, int senderPort, boolean softReboot
+    ) throws Exception {
+        load(next);
+        String want = next ? "expnext" : "exp";
+        if (want.equals(loadedLib)) {
+            return nativeRunAll(reporter, encapPort, spi, aesCbcKey, hmacKey, icvLen, senderPort, softReboot);
+        }
+        if (isolatedNativeRunAll == null || !want.equals(isolatedLib)) {
+            ApplicationInfo ai = context.getApplicationInfo();
+            final ClassLoader parent = DFBridge.class.getClassLoader();
+            PathClassLoader isolatedLoader = new PathClassLoader(
+                    ai.sourceDir, ai.nativeLibraryDir, parent
+            ) {
+                @Override
+                protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                    if ("df.root.DFBridge".equals(name)) {
+                        Class<?> c = findLoadedClass(name);
+                        if (c == null) {
+                            c = findClass(name);
+                        }
+                        if (resolve) {
+                            resolveClass(c);
+                        }
+                        return c;
+                    }
+                    return super.loadClass(name, resolve);
+                }
+            };
+            Class<?> altBridge = isolatedLoader.loadClass("df.root.DFBridge");
+            altBridge.getMethod("load", boolean.class).invoke(null, next);
+            isolatedNativeRunAll = altBridge.getMethod(
+                    "nativeRunAll",
+                    IReporter.class, int.class, int.class,
+                    byte[].class, byte[].class, int.class,
+                    int.class, boolean.class
+            );
+            isolatedLib = want;
+        }
+        try {
+            Object res = isolatedNativeRunAll.invoke(
+                    null, reporter, encapPort, spi, aesCbcKey, hmacKey, icvLen, senderPort, softReboot
+            );
+            return (Integer) res;
+        } catch (InvocationTargetException ite) {
+            Throwable cause = ite.getTargetException();
+            if (cause instanceof Exception) throw (Exception) cause;
+            throw new RuntimeException(cause);
+        }
     }
 
     public static native int nativeRunAll(IReporter reporter, int encapPort, int spi,
@@ -77,7 +143,7 @@ public final class DFBridge {
             // The Next ksud CLI rejects --soft-reboot: soft-reboot is handled inside
             // the staged Next ksud binary itself (late-load -> emulated_soft_reboot).
             boolean sb = next ? false : softReboot;
-            int rc = nativeRunAll(reporter, encapPort, spiVal, aesKey, hmacKey, 128 / 8, senderPort, sb);
+            int rc = invokeNativeEngine(context, next, reporter, encapPort, spiVal, aesKey, hmacKey, 128 / 8, senderPort, sb);
 
             transform.close();
             spiObj.close();

@@ -1,7 +1,31 @@
+# Android / Gradle
 .gradle/
 build/
 app/build/
 .kotlin/
 local.properties
 *.apk
+*.ap_
+*.aab
+*.dex
+*.class
+bin/
+gen/
+out/
+
+# Native build caches (keep prebuilt jniLibs tracked)
+.cxx/
+.externalNativeBuild/
 !app/src/main/jniLibs/**
+
+# Keystores (preserve tracked CI release keystore)
+*.jks
+*.keystore
+!app/release.keystore
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+captures/
