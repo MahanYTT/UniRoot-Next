@@ -69,7 +69,13 @@ object DfEngine {
         }, "df-progress").apply { isDaemon = true; start() }
 
         val rc = try {
-            df.root.DFBridge.run(context, ksuNext, softReboot, object : df.root.IReporter {
+            // For KernelSU Next, keep ksud's built-in emulated_soft_reboot disabled during
+            // late-load: ksud runs `stop; on_post_fs_data; start` before /system/bin/logcat
+            // page cache is restored (which triggers recursive atrace bind-mounts -> ENOSPC)
+            // and tearing down surfaceflinger can deadlock system_server on Android 17 / One UI 9.
+            // Safe post-root cleanup and zygote soft reboot run via finishNextPostRoot() after rc=0.
+            val bridgeSoftReboot = if (ksuNext) false else softReboot
+            df.root.DFBridge.run(context, ksuNext, bridgeSoftReboot, object : df.root.IReporter {
                 override fun report(msg: String?) {
                     if (msg.isNullOrBlank()) return
                     report(msg.trimEnd())
@@ -114,4 +120,56 @@ object DfEngine {
         }
         return rc
     }
+
+    /**
+     * Post-root cleanup and optional safe framework soft reboot for KernelSU Next.
+     *
+     * Runs after [run] returns 0:
+     *  1. Waits briefly for daemonized `ksud late-load` to finish mounting modules.
+     *  2. Unmounts the temporary `/system/bin/atrace` bind-mount and drops page cache
+     *     so `/system/bin/logcat` returns to the stock ELF binary (preventing any
+     *     recursive mount storm when logcat runs).
+     *  3. When [softReboot] is true, restarts only `zygote` (`setprop ctl.restart zygote`),
+     *     which restarts `system_server`, SystemUI, and apps cleanly without stopping
+     *     `surfaceflinger` or breaking `apexservice`.
+     *
+     * Requires superuser access for this app in KernelSU Next Manager; returns false if
+     * `su` is not yet granted.
+     */
+    fun finishNextPostRoot(softReboot: Boolean, onLog: (String) -> Unit): Boolean {
+        fun report(line: String) {
+            Log.i(TAG, line)
+            onLog(line)
+        }
+        // Let daemonized ksud late-load finish metamodule::exec_mount_script & stages.
+        runCatching { Thread.sleep(1_800L) }
+
+        val cleanupOk = runSu(
+            "nsenter -t 1 -m -- umount -l /system/bin/atrace 2>/dev/null; " +
+                "umount -l /system/bin/atrace 2>/dev/null; " +
+                "echo 3 > /proc/sys/vm/drop_caches"
+        )
+        if (!cleanupOk) {
+            report("[Engine] Post-root cleanup/soft-reboot requires granting UniRoot Next superuser in KernelSU Next Manager.")
+            return false
+        }
+        report("[Engine] Cleaned /system/bin/atrace mount and restored /system/bin/logcat page cache.")
+
+        if (softReboot) {
+            report("[Engine] Triggering safe framework soft reboot (ctl.restart zygote)…")
+            runCatching { Thread.sleep(400L) }
+            val restarted = runSu("setprop ctl.restart zygote")
+            if (!restarted) {
+                report("[Engine] Failed to trigger ctl.restart zygote.")
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun runSu(cmd: String): Boolean = runCatching {
+        val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText()
+        p.waitFor() == 0
+    }.getOrDefault(false)
 }
