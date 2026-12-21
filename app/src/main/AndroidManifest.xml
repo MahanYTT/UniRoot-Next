@@ -41,19 +41,20 @@
         </receiver>
         <receiver
             android:name=".newmethod.NewMethodBootReceiver"
-            android:directBootAware="true"
             android:enabled="false"
             android:exported="false">
             <intent-filter>
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
         <service
             android:name=".newmethod.DfBootService"
-            android:directBootAware="true"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="shortService" />
+        <service
+            android:name=".newmethod.DfBootJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".autoroot.AutoRootReceiver"
             android:enabled="true"
