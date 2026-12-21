@@ -300,7 +300,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             .edit().putBoolean("new_method_boot_enabled", enabled).apply()
                         createDeviceProtectedStorageContext()
                             .getSharedPreferences(NewMethodBootReceiver.PREFS, MODE_PRIVATE)
-                            .edit().putBoolean(NewMethodBootReceiver.PREF_NEXT, ksuNextMode).apply()
+                            .edit()
+                            .putBoolean(NewMethodBootReceiver.PREF_NEXT, ksuNextMode)
+                            .putBoolean(NewMethodBootReceiver.PREF_AUTO_SOFT_REBOOT, newMethodSoftReboot)
+                            .apply()
                         syncBootReceiverEnabled()
                     }
 
@@ -913,7 +916,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     DfEngine.run(
                         this@MainActivity,
                         ksuNextMode,
-                        if (ksuNextMode) false else newMethodSoftReboot,
+                        newMethodSoftReboot,
                         { line ->
                             engine.appendLog(line.trimEnd())
                             if (line.contains("***SUCCESS***")) engineSuccess = true
@@ -942,11 +945,30 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 if (rc == 0) {
                     newMethodProgress = 100
                     newMethodStage = "Phone rooted ✓"
+                    NewMethodBootReceiver.markBootSucceeded(this@MainActivity)
                     engine.markRooted("DF", if (ksuNextMode) "kernelsu_next" else "kernelsu")
                     Toast.makeText(this@MainActivity, R.string.phone_rooted_toast, Toast.LENGTH_LONG).show()
                     refreshTelemetryAndRoot()
-                    if (newMethodSoftReboot) {
-                        engine.appendLog("[NewMethod] Auto soft reboot scheduled by ksud (Zygisk/LSPosed/Vector + global mounts)…")
+                    // Finalize run log before a zygote soft reboot terminates the app process.
+                    runCatching {
+                        engine.endRunLog(
+                            "Success",
+                            profileLabel,
+                            android.os.SystemClock.elapsedRealtime() - t0,
+                        )
+                    }
+                    if (ksuNextMode) {
+                        val postOk = withContext(Dispatchers.IO) {
+                            DfEngine.finishNextPostRoot(newMethodSoftReboot) { line ->
+                                engine.appendLog(line)
+                            }
+                        }
+                        if (!newMethodSoftReboot || !postOk) {
+                            delay(2_000)
+                            restartKsuManager()
+                        }
+                    } else if (newMethodSoftReboot) {
+                        engine.appendLog("[NewMethod] Auto soft reboot scheduled by ksud…")
                     } else {
                         delay(4_000)
                         restartKsuManager()
