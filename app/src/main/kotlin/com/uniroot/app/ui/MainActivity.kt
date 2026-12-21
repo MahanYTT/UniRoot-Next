@@ -300,7 +300,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             .edit().putBoolean("new_method_boot_enabled", enabled).apply()
                         createDeviceProtectedStorageContext()
                             .getSharedPreferences(NewMethodBootReceiver.PREFS, MODE_PRIVATE)
-                            .edit().putBoolean(NewMethodBootReceiver.PREF_NEXT, ksuNextMode).apply()
+                            .edit()
+                            .putBoolean(NewMethodBootReceiver.PREF_NEXT, ksuNextMode)
+                            .putBoolean(NewMethodBootReceiver.PREF_AUTO_SOFT_REBOOT, newMethodSoftReboot)
+                            .apply()
                         syncBootReceiverEnabled()
                     }
 
@@ -913,7 +916,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     DfEngine.run(
                         this@MainActivity,
                         ksuNextMode,
-                        if (ksuNextMode) false else newMethodSoftReboot,
+                        newMethodSoftReboot,
                         { line ->
                             engine.appendLog(line.trimEnd())
                             if (line.contains("***SUCCESS***")) engineSuccess = true
