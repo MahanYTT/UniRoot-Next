@@ -33,7 +33,7 @@
     <string name="new_method_no_profile">No profile needed — the new method roots directly via DirtyFrag (CVE-2026-43284). No root, no Shizuku, no setup: press Root now.</string>
     <string name="new_method_settings_title">New method settings</string>
     <string name="new_method_boot_title">Start on boot</string>
-    <string name="new_method_boot_summary">Re-roots the phone automatically at every boot (before first unlock)</string>
+    <string name="new_method_boot_summary">Starts automatically on every boot after first unlock</string>
     <string name="new_method_soft_reboot_title">Auto soft reboot</string>
     <string name="new_method_soft_reboot_summary">Soft reboots after rooting so Zygisk, LSPosed, Vector and module mounts start cleanly</string>
     <string name="new_method_advanced_info">New method settings (Start on boot, Auto soft reboot) are on the home screen — right under the method switch. Nothing else to configure: no profile, no setup.</string>
