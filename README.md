@@ -1,128 +1,210 @@
 <div align="center">
 
-# UniRoot Next
+<h1>UniRoot Next</h1>
 
-**Unprivileged (DirtyFrag) One-Tap Android Root for Samsung Galaxy S25 / S25+ / S25 Ultra, S26 Ultra, Z Fold 8 & GKI 2.0 Devices — with Full KernelSU-Next v3.4.2 & Auto-Root on Boot Support**
-
-[![Latest Release](https://img.shields.io/github/v/release/MahanYTT/UniRoot-Next?style=for-the-badge&logo=github&label=Release&color=4f46e5)](https://github.com/MahanYTT/UniRoot-Next/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/MahanYTT/UniRoot-Next/total?style=for-the-badge&logo=android&label=Downloads&color=16a34a)](https://github.com/MahanYTT/UniRoot-Next/releases/latest)
-[![KernelSU-Next](https://img.shields.io/badge/KernelSU--Next-v3.4.2%20(33355--5)-7c3aed?style=for-the-badge)](https://github.com/KernelSU-Next/KernelSU-Next)
-[![Android GKI](https://img.shields.io/badge/GKI%20Kernels-5.10%20%E2%80%93%206.18%20(Android%2012%E2%80%9317)-0284c7?style=for-the-badge)](https://github.com/MahanYTT/UniRoot-Next)
-[![Samsung KDP/DEFEX](https://img.shields.io/badge/Samsung-KDP%20%2B%20DEFEX%20Bypass-ea580c?style=for-the-badge)](https://github.com/MahanYTT/UniRoot-Next)
-[![License: MIT](https://img.shields.io/badge/License-MIT%20(Credit%20Required)-14b8a6?style=for-the-badge)](LICENSE)
-
-<p align="center">
-  <a href="https://github.com/MahanYTT/UniRoot-Next/releases/latest"><b>Download APK</b></a> •
-  <a href="#features"><b>Features</b></a> •
-  <a href="#supported-kernels--devices"><b>Compatibility</b></a> •
-  <a href="#usage"><b>Usage</b></a> •
-  <a href="#faq"><b>FAQ</b></a>
+<p>
+  <strong>One-tap KernelSU-Next &amp; KernelSU root for Samsung Galaxy &amp; Android GKI 2.0 devices</strong><br/>
+  No PC • No unlocked bootloader • Samsung Knox stays <code>0x0</code>
 </p>
 
-Maintained by **[MahanYTT](https://github.com/MahanYTT)** — continuation of [UniRoot](https://github.com/kuuky29/UniRoot) by **kuuky**.
+<p>
+  <a href="https://github.com/MahanYTT/UniRoot-Next/releases/latest"><img src="https://img.shields.io/github/v/release/MahanYTT/UniRoot-Next?style=for-the-badge&logo=github&label=Release&color=4f46e5" alt="Latest Release" /></a>
+  <a href="https://github.com/MahanYTT/UniRoot-Next/releases/latest"><img src="https://img.shields.io/github/downloads/MahanYTT/UniRoot-Next/total?style=for-the-badge&logo=android&label=Downloads&color=16a34a" alt="Downloads" /></a>
+  <a href="https://github.com/MahanYTT/UniRoot-Next/stargazers"><img src="https://img.shields.io/github/stars/MahanYTT/UniRoot-Next?style=for-the-badge&logo=github&label=Stars&color=d97706" alt="GitHub Stars" /></a>
+  <a href="https://github.com/KernelSU-Next/KernelSU-Next"><img src="https://img.shields.io/badge/KernelSU--Next-v3.4.2%20(33355--5)-7c3aed?style=for-the-badge" alt="KernelSU-Next" /></a>
+  <a href="#supported-kernels--devices"><img src="https://img.shields.io/badge/GKI%202.0-5.10%20%E2%80%93%206.18%20(Android%2012%E2%80%9317)-0284c7?style=for-the-badge" alt="Android GKI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT%20(Attribution)-14b8a6?style=for-the-badge" alt="License: MIT" /></a>
+</p>
 
-> **Disclaimer:** Use at your own risk. Neither the developer nor contributors are responsible for bootloops, bricked devices, or data loss.
+<p>
+  <a href="https://github.com/MahanYTT/UniRoot-Next/releases/latest"><b>Download APK</b></a> ·
+  <a href="#highlights"><b>Highlights</b></a> ·
+  <a href="#supported-kernels--devices"><b>Compatibility</b></a> ·
+  <a href="#quick-start"><b>Quick Start</b></a> ·
+  <a href="#troubleshooting--faq"><b>FAQ</b></a> ·
+  <a href="#build-from-source"><b>Build</b></a> ·
+  <a href="#star-history"><b>Star History</b></a>
+</p>
+
+<sub>Maintained by <a href="https://github.com/MahanYTT"><b>MahanYTT</b></a> — continuation of <a href="https://github.com/kuuky29/UniRoot">UniRoot</a> by <b>kuuky</b></sub>
 
 </div>
+
+> [!CAUTION]
+> **Use at your own risk.** Kernel exploitation and late-load root modules carry inherent risks. Neither the maintainer nor contributors are responsible for bootloops, bricked devices, or data loss.
 
 ---
 
 ## Overview
 
-**UniRoot Next** provides one-tap root access on **Samsung Galaxy** (One UI 6, One UI 7, One UI 8, and One UI 9) and **Android GKI 2.0** devices (`Linux 5.10`–`6.18`, Android 12–17) without unlocking the bootloader or tripping Samsung Knox (`0x0`).
+**UniRoot Next** brings one-tap, in-memory root to **Samsung Galaxy** (One UI 6 – One UI 9) and **Android GKI 2.0** (`arm64-v8a`, `Linux 5.10`–`6.18`, Android 12–17) devices without unlocking the bootloader, flashing `boot.img` / `init_boot.img`, or tripping Samsung Knox (`0x0`).
 
-Bundled **KernelSU-Next (`v3.4.2`)** and **KernelSU** kernel modules are pre-patched for Samsung KDP, RKP, and DEFEX.
+It ships a dual-flavor **DirtyFrag (`CVE-2026-43284`)** native engine with **8 pre-patched Samsung KDP / RKP / DEFEX kernel modules** for both **KernelSU-Next (`v3.4.2`)** and **KernelSU Classic (`v3.3.0`)**, alongside legacy `CVE-2026-43499` device profiles for older/specific targets.
 
 ---
 
-## Features
+## Highlights
 
-- **New Exploit (Default)** — Fast, unprivileged rooting via DirtyFrag (`CVE-2026-43284`) with no PC, ADB, or Shizuku needed.
-- **KernelSU-Next & KernelSU Classic** — Supports both flavors (KernelSU-Next `v3.4.2` selected by default) with 8 bundled Samsung KDP+DEFEX GKI modules (`android12-5.10` through `android17-6.18`).
-- **Auto-Root on Boot & Soft Reboot** — Automatically re-roots after reboot and performs a clean soft-reboot so root modules and Zygisk/LSPosed initialize cleanly.
-- **In-App Updater** — Checks GitHub Releases automatically, verifies SHA-256 and APK signatures, and installs updates in-app.
-- **Smart `ksud` Updater** — Checks upstream KernelSU-Next / KernelSU releases and patches newer `ksud` binaries on-device with the bundled Samsung modules.
-- **Old Exploit Profiles** — Includes legacy `CVE-2026-43499` profiles (Local & Shizuku modes), custom profile editor, and the Root My Galaxy feed.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ Zero-Setup DirtyFrag Engine</h3>
+      Roots directly from the app via <code>CVE-2026-43284</code> using public <code>IpSecManager</code> APIs — no PC, no ADB, and no Shizuku required.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🧩 Dual KernelSU Flavors</h3>
+      Switch seamlessly between <b>KernelSU-Next</b> (default, <code>v3.4.2</code>) and <b>KernelSU Classic</b> (<code>v3.3.0</code>) in-session with isolated JNI classloaders and 8 bundled Samsung KDP+DEFEX GKI modules.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🔄 Hardened Start on Boot &amp; Safe Soft Reboot</h3>
+      Re-roots automatically after first unlock via foreground <code>shortService</code> (with <code>JobScheduler</code> fallback on Android 15+), guarded by kernel <code>boot_id</code>. KernelSU-Next runs post-root page-cache/<code>atrace</code> cleanup and clean <code>zygote</code> restart so Zygisk &amp; LSPosed initialize reliably.
+    </td>
+    <td width="50%" valign="top">
+      <h3>📦 In-App App &amp; Smart <code>ksud</code> Updaters</h3>
+      Checks GitHub Releases automatically with SHA-256 and APK signature verification. The <code>ksud</code> updater fetches newer upstream KernelSU-Next / Classic releases and patches the 8 bundled Samsung modules in-place on-device.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📊 Live Device Telemetry &amp; Diagnostics</h3>
+      Auto-detects marketing model, SoC, One UI version, GKI KMI, Knox bit, bootloader state, SELinux mode, installed managers, and method compatibility — with one-tap diagnostics copy and shareable run logs.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛠️ Legacy Profiles &amp; Power Tools</h3>
+      Includes bundled <code>CVE-2026-43499</code> profiles (Local &amp; Shizuku modes), custom profile &amp; <code>.ko</code> patching support, and the <b>Root My Galaxy</b> GitHub target feed.
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## Supported Kernels & Devices
 
-### New Method (GKI 2.0)
+### New Method — DirtyFrag (`CVE-2026-43284`, Recommended)
+
+Requires an `arm64-v8a` device on firmware **prior to the `CVE-2026-43284` security patch**.
 
 | GKI KMI | Kernel | Example Devices | Status |
 | :--- | :--- | :--- | :---: |
-| **`android12-5.10`** | `5.10.x` | Galaxy S22 series, Z Fold 4 / Flip 4 | ✅ |
-| **`android13-5.10`** | `5.10.x` | Generic GKI 5.10 (Android 13+) | ✅ |
-| **`android13-5.15`** | `5.15.x` | Generic GKI 5.15, Galaxy S23 series (auto-detected S23 ksud path) | ✅ |
-| **`android14-5.15`** | `5.15.x` | Generic GKI 5.15 (Android 14+) | ✅ |
-| **`android14-6.1`** | `6.1.x` | Galaxy S24 series, Z Fold 6 / Flip 6 | ✅ |
-| **`android15-6.6`** | `6.6.x` | Galaxy S25 series, Z Fold 7 / Flip 7 | ✅ |
-| **`android16-6.12`** | `6.12.x` | Galaxy S26 series, Z Fold 8 | ✅ |
-| **`android17-6.18`** | `6.18.x` | GKI 6.18 devices | ✅ |
+| **`android12-5.10`** | `5.10.x` | Galaxy S22 series, Z Fold 4 / Flip 4 | ✅ Supported |
+| **`android13-5.10`** | `5.10.x` | Generic GKI 5.10 (Android 13+) | ✅ Supported |
+| **`android13-5.15`** | `5.15.x` | Generic GKI 5.15, Galaxy S23 series (`5.15.197` auto-routed) | 🧪 Experimental (S23) / ✅ GKI |
+| **`android14-5.15`** | `5.15.x` | Generic GKI 5.15 (Android 14+) | ✅ Supported |
+| **`android14-6.1`** | `6.1.x` | Galaxy S24 series, Z Fold 6 / Flip 6 | ⚠️ Firmware Dependent |
+| **`android15-6.6`** | `6.6.x` | Galaxy S25 series, Z Fold 7 / Flip 7 | ✅ Supported |
+| **`android16-6.12`** | `6.12.x` | Galaxy S26 series, Z Fold 8 / Flip 8 | ✅ Supported |
+| **`android17-6.18`** | `6.18.x` | Android 17 GKI 6.18 devices | ✅ Supported |
 
-*Requires firmware prior to the `CVE-2026-43284` security patch.*
+> [!NOTE]
+> - **Galaxy S24 / `android14-6.1`:** Many `6.1` builds already include mitigations or patches for `CVE-2026-43284`; compatibility depends on your exact firmware build.
+> - **Galaxy S23 (`5.15.197-android13`):** Automatically detected and routed to the proven S23 `ksud` path when using KernelSU-Next.
 
-### Old Method (Bundled Profiles)
+### Old Method — Bundled Profiles (`CVE-2026-43499`)
 
-- **Galaxy S25 series** (`S93XX`, `6.6.127 ZZHL`, `6.6.127 ZZI4`) — Local
-- **Galaxy S26 Ultra** (`6.12.69 ZZHK`) — Shizuku (`UID 2000`)
-- **Galaxy Z Fold 8** (`F976X 6.12.58`) — Shizuku (`UID 2000`)
-- **Oppo Find X9** — Local / Shizuku
-
----
-
-## Usage
-
-1. Install the latest **[UniRoot Next APK](https://github.com/MahanYTT/UniRoot-Next/releases/latest)**.
-2. Install **[KernelSU-Next Manager](https://github.com/KernelSU-Next/KernelSU-Next/releases)** (`v3.4.2` recommended) or **[KernelSU Manager](https://github.com/tiann/KernelSU/releases)**.
-3. Open **UniRoot Next** (**New Exploit** and **KernelSU Next** are selected by default), optionally enable **Start on boot** or **Auto soft reboot**, and tap **Root now**.
+| Device / Target | Mode | Flavors |
+| :--- | :--- | :--- |
+| **Galaxy S25 series** (`S93XX`, `6.6.127 ZZHL`, `6.6.127 ZZI4`) | Local | KernelSU Classic & Next |
+| **Galaxy S26 Ultra** (`6.12.69 ZZHK`) | Shizuku (`UID 2000`) | KernelSU Classic & Next |
+| **Galaxy Z Fold 8** (`F976X 6.12.58`) | Shizuku (`UID 2000`) | KernelSU Classic & Next |
+| **Oppo Find X9** | Local / Shizuku | KernelSU Classic |
 
 ---
 
-## FAQ
+## Quick Start
+
+1. **Install UniRoot Next** — Grab the latest APK from [GitHub Releases](https://github.com/MahanYTT/UniRoot-Next/releases/latest).
+2. **Install a KernelSU Manager** — Install **[KernelSU-Next Manager](https://github.com/KernelSU-Next/KernelSU-Next/releases)** (`v3.4.2` recommended) or **[KernelSU Manager](https://github.com/tiann/KernelSU/releases)**.
+3. **Check Developer Options** — Ensure **Developer Options → Logger buffer sizes** is **not** set to `Off` (DirtyFrag needs an active log buffer).
+4. **Tap `Root now`** — Open **UniRoot Next** (**New exploit** and **KernelSU Next** are selected by default), optionally toggle **Start on boot** and **Auto soft reboot**, and tap **Root now**.
+5. **Grant Superuser** — Allow **UniRoot Next** inside KernelSU-Next Manager so post-root cleanup, safe `zygote` soft reboot, and live root status confirmation work automatically.
+
+---
+
+## Troubleshooting & FAQ
 
 <details>
 <summary><b>Does this trip Samsung Knox or require an unlocked bootloader?</b></summary>
 
-No. Root is loaded in memory after boot without touching `boot.img` / `init_boot.img`, so the bootloader stays locked and Knox remains `0x0`.
+No. The kernel module is loaded in RAM at runtime without modifying `boot.img`, `init_boot.img`, or system partitions — your bootloader stays locked and Knox remains `0x0`.
 </details>
 
 <details>
 <summary><b>Does root survive a full reboot?</b></summary>
 
-Because the module runs in RAM, root resets on reboot. Enable **Start on boot** to re-root automatically after each reboot.
+Because the exploit loads root into memory only, a cold reboot returns the phone to a clean unrooted state. Enable **Start on boot** on the Home tab to automatically re-root after unlocking on every boot.
 </details>
 
 <details>
-<summary><b>KernelSU-Next Manager says "Kernel update required".</b></summary>
+<summary><b>Why does it say "Log buffer is Off"?</b></summary>
 
-Make sure the `3.4.2 · kdp-samsung` profile is selected, reboot once if an older module is already loaded, and tap **Root now** again.
+DirtyFrag relies on the Android log buffer to patch the target page cache. Open **Settings → Developer options → Logger buffer sizes**, pick any non-Off size (e.g. `256K` or `1M`), and retry.
+</details>
+
+<details>
+<summary><b>KernelSU-Next Manager says "Kernel update required"</b></summary>
+
+Make sure the **`3.4.2 · kdp-samsung`** `ksud` profile is selected on Home (or use the in-app `ksud` updater if you're on a newer Manager). If an older module is already loaded in memory, reboot once and tap **Root now** again.
+</details>
+
+<details>
+<summary><b>Auto soft reboot didn't run on KernelSU-Next</b></summary>
+
+KernelSU-Next performs post-root cleanup (restoring `/system/bin/logcat` page cache and unmounting stacked `/system/bin/atrace` bind mounts) and restarts `zygote` via `su`. Make sure **UniRoot Next** is granted superuser permission in **KernelSU-Next Manager → Superuser**.
+</details>
+
+<details>
+<summary><b>Patch failed (<code>rc=3</code>)</b></summary>
+
+`rc=3` means the target binary could not be patched — your current firmware/kernel likely contains the `CVE-2026-43284` security fix or mitigation. Share your run log from the **Logs** tab when reporting device issues.
 </details>
 
 ---
 
 ## Build from Source
 
-```powershell
+Requires **JDK 17** and Android SDK (API 37).
+
+```bash
 git clone https://github.com/MahanYTT/UniRoot-Next.git
 cd UniRoot-Next
 ./gradlew assembleRelease
 ```
 
-Output: `app/build/outputs/apk/release/app-release.apk`.
+The signed APK is output to `app/build/outputs/apk/release/app-release.apk`.
+
+For technical details on Samsung KDP/RKP/DEFEX patching for `ksud`, see [KSU_PATCH.md](KSU_PATCH.md).
 
 ---
 
-## 📄 License & Attribution
+## Star History
 
-Licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 MahanYTT`). You are free to use, modify, fork, and redistribute this code, provided that visible credit and the original copyright notice attributing **[MahanYTT](https://github.com/MahanYTT)** ([MahanYTT/UniRoot-Next](https://github.com/MahanYTT/UniRoot-Next)) are preserved in all copies or substantial portions of the project.
+<div align="center">
+
+<a href="https://www.star-history.com/?repos=MahanYTT%2FUniRoot-Next&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/image?repos=MahanYTT/UniRoot-Next&type=date&theme=dark&legend=top-left" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/image?repos=MahanYTT/UniRoot-Next&type=date&legend=top-left" />
+    <img alt="Star History Chart" src="https://api.star-history.com/image?repos=MahanYTT/UniRoot-Next&type=date&legend=top-left" />
+  </picture>
+</a>
+
+</div>
 
 ---
 
-## 🙏 Credits & Acknowledgments
+## License & Attribution
+
+Licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 MahanYTT`).
+You are free to use, modify, fork, and redistribute this project, provided that visible credit and the original copyright notice attributing **[MahanYTT](https://github.com/MahanYTT)** ([MahanYTT/UniRoot-Next](https://github.com/MahanYTT/UniRoot-Next)) are preserved in all copies or substantial portions of the software.
+
+---
+
+## Credits & Acknowledgments
 
 - **[MahanYTT](https://github.com/MahanYTT)** — UniRoot Next maintainer
+- **[henryliu443](https://github.com/henryliu443)** — `libexpnext.so` fixes, safe KernelSU-Next soft reboot, and Android 15+ boot auto-root hardening
 - **[kuuky](https://github.com/kuuky29/UniRoot)** — Original UniRoot
 - **[diabl0w](https://github.com/diabl0w/DFRoot)** — DirtyFrag engine
 - **[snothin](https://github.com/snothin/GhostSam)** — Samsung KDP/DEFEX modules & `ksud` patching
