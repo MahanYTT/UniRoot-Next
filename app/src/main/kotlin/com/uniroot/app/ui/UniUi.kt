@@ -1,19 +1,28 @@
 package com.uniroot.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,15 +73,18 @@ internal fun formatLogTone(raw: String): Pair<String, LogTone> {
     val lower = clean.lowercase()
     val tone = when {
         clean.contains("[Success]") || clean.contains("[OK]") || clean.contains("[✓]") ||
-            clean.contains("rooted ✓") || clean.contains("loaded successfully") ||
-            clean.startsWith("[+]") || lower.contains("uid=0") -> LogTone.SUCCESS
+            clean.contains("***SUCCESS***") || clean.contains("rooted ✓") ||
+            clean.contains("loaded successfully") || clean.startsWith("[+]") ||
+            lower.contains("uid=0") -> LogTone.SUCCESS
         clean.contains("[Error]") || clean.contains("ERROR:") || clean.contains("FAILED") ||
             clean.contains("exception") || lower.contains("mismatch") ||
             lower.contains("crashed") || clean.contains("rc=-") -> LogTone.ERROR
         clean.contains("[!]") || lower.contains("warning") || lower.contains("skipped") ||
-            lower.contains("shizuku") && lower.contains("not") -> LogTone.WARNING
+            lower.contains("requires granting") || lower.contains("cancelled") ||
+            (lower.contains("shizuku") && lower.contains("not")) -> LogTone.WARNING
         clean.startsWith("[*]") || clean.startsWith("[NewMethod]") || clean.startsWith("[Pipeline]") ||
             clean.startsWith("[Daemon]") || clean.startsWith("[Mode]") ||
+            clean.startsWith("[Engine]") || clean.startsWith("[Device]") ||
             clean.startsWith("[KsudUpdate]") || clean.startsWith("[AppUpdate]") -> LogTone.PROGRESS
         else -> LogTone.DEFAULT
     }
@@ -220,10 +232,33 @@ internal fun UniApp(
     state: UniUiState,
     actions: UniActions,
 ) {
-    val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
+    val topAppBarState = rememberTopAppBarState()
+    val scrollBehavior = MiuixScrollBehavior(topAppBarState)
     var aboutVisible by rememberSaveable { mutableStateOf(false) }
     var profileSheetOpen by rememberSaveable { mutableStateOf(false) }
     var editingKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.tab) {
+        topAppBarState.heightOffset = 0f
+    }
+
+    val anyOverlayOpen = aboutVisible ||
+        profileSheetOpen ||
+        editingKey != null ||
+        state.executionSheetVisible ||
+        state.ksudUpdateSheetVisible ||
+        state.appUpdateSheetVisible ||
+        state.logViewerFile != null ||
+        state.instantRootOfferVisible ||
+        state.keepInstantRootVisible ||
+        state.instantRootInstallVisible ||
+        state.instantRootLogVisible ||
+        state.superuserNeededVisible ||
+        state.injectConfirmVisible
+
+    BackHandler(enabled = state.tab != UniTab.HOME && !anyOverlayOpen) {
+        actions.onTabSelected(UniTab.HOME)
+    }
 
     val hasAppUpdate = state.appUpdateState is AppUpdateUiState.Available ||
         state.appUpdateState is AppUpdateUiState.ReadyToInstall ||
@@ -314,10 +349,21 @@ internal fun UniApp(
                 )
             },
         ) { paddingValues ->
-            Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+            ) {
                 AnimatedContent(
                     targetState = state.tab,
-                    transitionSpec = { fadeIn(tween(170)) togetherWith fadeOut(tween(120)) },
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enterOffset: (Int) -> Int = { full -> if (forward) full / 28 else -full / 28 }
+                        val exitOffset: (Int) -> Int = { full -> if (forward) -full / 36 else full / 36 }
+                        (fadeIn(tween(160)) + slideInHorizontally(tween(180), enterOffset)) togetherWith
+                            (fadeOut(tween(110)) + slideOutHorizontally(tween(120), exitOffset))
+                    },
                     label = "root_tab",
                 ) { activeTab ->
                     when (activeTab) {

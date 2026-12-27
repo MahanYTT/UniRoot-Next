@@ -8,8 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -97,35 +99,32 @@ internal fun UniLogsTab(
     var subTab by rememberSaveable { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<RunLogFile?>(null) }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 720.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            UniSlidingSegmentedControl(
-                options = listOf(
-                    SegmentedOption("Live Session (${state.logLines.size})"),
-                    SegmentedOption("Run History (${state.runLogs.size})"),
-                ),
-                selectedIndex = subTab,
-                onSelect = { subTab = it },
-            )
-
-            AnimatedContent(
-                targetState = subTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                modifier = Modifier.weight(1f),
-                label = "logs_subtab",
-            ) { page ->
-                if (page == 0) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = maxWidth >= 760.dp
+        val horizPad = if (maxWidth < 360.dp) 12.dp else 16.dp
+        if (wide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 1120.dp)
+                    .padding(horizontal = horizPad, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UniSectionEyebrow("Live Session (${state.logLines.size})")
                     LiveLogsWorkbench(
                         lines = state.logLines,
                         running = state.running,
                     )
-                } else {
+                }
+                Column(
+                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UniSectionEyebrow("Run History (${state.runLogs.size})")
                     RunHistoryList(
                         runLogs = state.runLogs,
                         scrollBehavior = scrollBehavior,
@@ -133,6 +132,45 @@ internal fun UniLogsTab(
                         onShare = actions::onRunLogShare,
                         onRequestDelete = { pendingDelete = it },
                     )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .padding(horizontal = horizPad, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                UniSlidingSegmentedControl(
+                    options = listOf(
+                        SegmentedOption("Live Session (${state.logLines.size})"),
+                        SegmentedOption("Run History (${state.runLogs.size})"),
+                    ),
+                    selectedIndex = subTab,
+                    onSelect = { subTab = it },
+                )
+
+                AnimatedContent(
+                    targetState = subTab,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    modifier = Modifier.weight(1f),
+                    label = "logs_subtab",
+                ) { page ->
+                    if (page == 0) {
+                        LiveLogsWorkbench(
+                            lines = state.logLines,
+                            running = state.running,
+                        )
+                    } else {
+                        RunHistoryList(
+                            runLogs = state.runLogs,
+                            scrollBehavior = scrollBehavior,
+                            onOpen = actions::onRunLogOpen,
+                            onShare = actions::onRunLogShare,
+                            onRequestDelete = { pendingDelete = it },
+                        )
+                    }
                 }
             }
         }
@@ -212,6 +250,7 @@ private fun LiveLogsWorkbench(
             .toList()
     }
 
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
     val isAtBottom by remember {
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
@@ -220,6 +259,12 @@ private fun LiveLogsWorkbench(
                 val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                 lastVisible >= total - 2
             }
+        }
+    }
+
+    LaunchedEffect(isDragged, isAtBottom) {
+        if (isDragged && !isAtBottom && autoScroll) {
+            autoScroll = false
         }
     }
 
@@ -305,6 +350,29 @@ private fun LiveLogsWorkbench(
                         fontSize = 11.5.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (selected) MiuixTheme.colorScheme.onPrimaryContainer else MiuixTheme.colorScheme.onSurfaceSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (filter != LogFilter.ALL || query.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(u.roseContainer)
+                        .border(1.dp, u.roseBorder, CircleShape)
+                        .clickable {
+                            filter = LogFilter.ALL
+                            query = ""
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = u.onRoseContainer,
+                        maxLines = 1,
                     )
                 }
             }
@@ -318,7 +386,13 @@ private fun LiveLogsWorkbench(
                         color = if (autoScroll) u.emeraldBorder else u.cardBorder,
                         shape = CircleShape,
                     )
-                    .clickable { autoScroll = !autoScroll }
+                    .clickable {
+                        val next = !autoScroll
+                        autoScroll = next
+                        if (next && filteredLines.isNotEmpty()) {
+                            scope.launch { listState.animateScrollToItem(filteredLines.lastIndex) }
+                        }
+                    }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -327,6 +401,7 @@ private fun LiveLogsWorkbench(
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (autoScroll) u.onEmeraldContainer else MiuixTheme.colorScheme.onSurfaceSecondary,
+                    maxLines = 1,
                 )
             }
         }
@@ -500,7 +575,7 @@ private fun RunHistoryList(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MiuixTheme.colorScheme.primaryContainer)
                                     .clickable { onOpen(item) }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -515,6 +590,7 @@ private fun RunHistoryList(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
                                 )
                             }
                             Row(
@@ -522,7 +598,7 @@ private fun RunHistoryList(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(MiuixTheme.colorScheme.surfaceContainerHigh)
                                     .clickable { onShare(item) }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -537,12 +613,13 @@ private fun RunHistoryList(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onSurfaceContainerHigh,
+                                    maxLines = 1,
                                 )
                             }
                             Spacer(Modifier.weight(1f))
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(u.roseContainer)
                                     .clickable { onRequestDelete(item) },
@@ -552,7 +629,7 @@ private fun RunHistoryList(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(R.string.action_delete),
                                     tint = u.rose,
-                                    modifier = Modifier.size(17.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }

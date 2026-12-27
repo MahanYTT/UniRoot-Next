@@ -24,18 +24,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -55,12 +62,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uniroot.app.R
@@ -92,16 +104,19 @@ internal fun UniSlidingSegmentedControl(
 ) {
     val u = LocalUniColors.current
     val haptic = LocalHapticFeedback.current
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.35f)
     val safeIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0))
     val hasSubtitle = options.any { !it.subtitle.isNullOrBlank() }
-    val height = if (hasSubtitle) 52.dp else 42.dp
+    val height = ((if (hasSubtitle) 54f else 44f) * fontScale).dp
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = height)
             .height(height)
             .clip(RoundedCornerShape(14.dp))
             .background(u.trackSurface)
+            .border(0.75.dp, u.cardBorder, RoundedCornerShape(14.dp))
             .padding(4.dp),
     ) {
         val segmentWidth = if (options.isNotEmpty()) maxWidth / options.size else maxWidth
@@ -113,7 +128,7 @@ internal fun UniSlidingSegmentedControl(
 
         Box(
             modifier = Modifier
-                .offset(x = indicatorOffset)
+                .offset { IntOffset(indicatorOffset.roundToPx(), 0) }
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
@@ -144,8 +159,10 @@ internal fun UniSlidingSegmentedControl(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
+                        .semantics { this.selected = selected }
                         .clickable(
                             enabled = enabled,
+                            role = Role.Tab,
                             interactionSource = interaction,
                             indication = null,
                         ) {
@@ -153,7 +170,8 @@ internal fun UniSlidingSegmentedControl(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelect(idx)
                             }
-                        },
+                        }
+                        .padding(horizontal = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -233,44 +251,38 @@ internal fun UniPulseBeacon(
     modifier: Modifier = Modifier,
     size: Dp = 18.dp,
 ) {
+    if (mode == PulseMode.STATIC) {
+        Canvas(modifier = modifier.size(size)) {
+            val center = Offset(this.size.width / 2f, this.size.height / 2f)
+            val maxR = this.size.minDimension / 2f
+            val coreR = maxR * 0.44f
+            drawCircle(color = color.copy(alpha = 0.22f), radius = maxR * 0.78f, center = center)
+            drawCircle(color = color, radius = coreR, center = center)
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "pulse_beacon")
-    val radarProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
+    val progress by transition.animateFloat(
+        initialValue = if (mode == PulseMode.RADAR) 0f else 0.28f,
+        targetValue = if (mode == PulseMode.RADAR) 1f else 0.72f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
+            animation = tween(if (mode == PulseMode.RADAR) 1800 else 2200, easing = FastOutSlowInEasing),
+            repeatMode = if (mode == PulseMode.RADAR) RepeatMode.Restart else RepeatMode.Reverse,
         ),
-        label = "radar",
-    )
-    val breatheAlpha by transition.animateFloat(
-        initialValue = 0.28f,
-        targetValue = 0.72f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "breathe",
+        label = "beacon_anim",
     )
     Canvas(modifier = modifier.size(size)) {
         val center = Offset(this.size.width / 2f, this.size.height / 2f)
         val maxR = this.size.minDimension / 2f
         val coreR = maxR * 0.44f
-        when (mode) {
-            PulseMode.RADAR -> {
-                val ringR = coreR + (maxR - coreR) * radarProgress
-                val ringAlpha = (1f - radarProgress) * 0.52f
-                drawCircle(color = color.copy(alpha = ringAlpha), radius = ringR, center = center)
-                drawCircle(color = color, radius = coreR, center = center)
-            }
-            PulseMode.BREATHE -> {
-                drawCircle(color = color.copy(alpha = breatheAlpha * 0.35f), radius = maxR * 0.82f, center = center)
-                drawCircle(color = color, radius = coreR, center = center)
-            }
-            PulseMode.STATIC -> {
-                drawCircle(color = color.copy(alpha = 0.22f), radius = maxR * 0.78f, center = center)
-                drawCircle(color = color, radius = coreR, center = center)
-            }
+        if (mode == PulseMode.RADAR) {
+            val ringR = coreR + (maxR - coreR) * progress
+            val ringAlpha = (1f - progress) * 0.52f
+            drawCircle(color = color.copy(alpha = ringAlpha), radius = ringR, center = center)
+            drawCircle(color = color, radius = coreR, center = center)
+        } else {
+            drawCircle(color = color.copy(alpha = progress * 0.35f), radius = maxR * 0.82f, center = center)
+            drawCircle(color = color, radius = coreR, center = center)
         }
     }
 }
@@ -325,24 +337,30 @@ internal fun UniCapacityBar(
         label = "cap_bar",
     )
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = MiuixTheme.colorScheme.onSurfaceSecondary,
-            )
-            Text(
-                text = detail,
-                fontSize = 11.5.sp,
-                fontFamily = FontFamily.Monospace,
-                color = MiuixTheme.colorScheme.onSurface,
-            )
-        }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = detail,
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         Spacer(Modifier.height(5.dp))
         Box(
             modifier = Modifier
@@ -377,8 +395,8 @@ internal fun UniTactilePrimaryButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.985f else 1f,
-        animationSpec = tween(90),
+        targetValue = if (pressed && enabled) 0.98f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 850f),
         label = "btn_scale",
     )
     val haptic = LocalHapticFeedback.current
@@ -478,17 +496,21 @@ internal fun UniBottomNavBar(
 ) {
     val u = LocalUniColors.current
     val haptic = LocalHapticFeedback.current
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.25f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MiuixTheme.colorScheme.surface),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 560.dp)
                 .navigationBarsPadding()
-                .height(64.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .height((64f * fontScale).dp)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -522,7 +544,9 @@ internal fun UniBottomNavBar(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(14.dp))
+                        .semantics { this.selected = selected }
                         .clickable(
+                            role = Role.Tab,
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                         ) {
@@ -617,8 +641,8 @@ internal fun UniLogConsole(
                     contentPadding = PaddingValues(12.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    items(lines) { raw ->
-                        val (clean, tone) = formatLogTone(raw)
+                    itemsIndexed(lines, key = { idx, _ -> idx }) { _, raw ->
+                        val (clean, tone) = remember(raw) { formatLogTone(raw) }
                         val color = when (tone) {
                             LogTone.SUCCESS -> u.consoleSuccess
                             LogTone.WARNING -> u.consoleWarning
@@ -642,6 +666,7 @@ internal fun UniLogConsole(
 
 @Composable
 internal fun rememberSpinAngle(spinning: Boolean): Float {
+    if (!spinning) return 0f
     val transition = rememberInfiniteTransition(label = "spin")
     val angle by transition.animateFloat(
         initialValue = 0f,
@@ -652,5 +677,5 @@ internal fun rememberSpinAngle(spinning: Boolean): Float {
         ),
         label = "spin_deg",
     )
-    return if (spinning) angle else 0f
+    return angle
 }

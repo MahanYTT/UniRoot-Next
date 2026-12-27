@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -106,13 +109,18 @@ internal fun UniHomeTab(
     onAddProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val wide = maxWidth >= 720.dp
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val wide = maxWidth >= 600.dp
+        val horizPad = if (maxWidth < 360.dp) 12.dp else 16.dp
         if (wide) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
+                    .widthIn(max = 1080.dp)
+                    .padding(horizontal = horizPad),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 LazyColumn(
@@ -142,7 +150,8 @@ internal fun UniHomeTab(
                     modifier = Modifier
                         .weight(0.53f)
                         .fillMaxSize()
-                        .overScrollVertical(),
+                        .overScrollVertical()
+                        .nestedScroll(scrollBehavior.nestedScrollConnection),
                     contentPadding = PaddingValues(top = 10.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -167,9 +176,10 @@ internal fun UniHomeTab(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
+                    .widthIn(max = 600.dp)
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = horizPad, end = horizPad, top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "app_update") {
@@ -279,7 +289,7 @@ private fun AppUpdateHomeBanner(
                 }
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .clickable { actions.onDismissAppUpdateBanner(release.tag) },
                     contentAlignment = Alignment.Center,
@@ -287,7 +297,7 @@ private fun AppUpdateHomeBanner(
                     Icon(
                         imageVector = MiuixIcons.Close,
                         contentDescription = "Dismiss",
-                        tint = u.onIndigoContainer.copy(alpha = 0.7f),
+                        tint = u.onIndigoContainer.copy(alpha = 0.72f),
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -296,6 +306,7 @@ private fun AppUpdateHomeBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroStatusCard(
     state: UniUiState,
@@ -381,7 +392,7 @@ private fun HeroStatusCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
@@ -395,13 +406,16 @@ private fun HeroStatusCard(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.9.sp,
                         color = accent,
+                        maxLines = 1,
                     )
                 }
+                Spacer(Modifier.weight(1f))
                 UniStatusBadge(
                     text = methodTag,
                     containerColor = targetChipBg,
                     contentColor = targetChipFg,
                     monospace = state.newMethod,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
             }
 
@@ -425,12 +439,13 @@ private fun HeroStatusCard(
                 )
             }
 
-            // Quick rooted actions
+            // Quick rooted actions (wraps gracefully on narrow screens / large font scales)
             if (isRooted && !isRunning) {
                 val bootActive = state.newMethodBootEnabled || state.instantRootEnabled || state.autoRootOnBoot
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     val mgrLabel = if (state.ksuNextMode) "Open KSU Next" else "Open KernelSU"
                     Row(
@@ -439,7 +454,7 @@ private fun HeroStatusCard(
                             .background(u.emerald.copy(alpha = 0.16f))
                             .border(0.75.dp, u.emeraldBorder, RoundedCornerShape(10.dp))
                             .clickable { actions.onOpenActiveManager() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -454,6 +469,7 @@ private fun HeroStatusCard(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = u.onEmeraldContainer,
+                            maxLines = 1,
                         )
                     }
                     if (bootActive) {
@@ -463,7 +479,7 @@ private fun HeroStatusCard(
                                 .background(MiuixTheme.colorScheme.surface.copy(alpha = 0.7f))
                                 .border(0.75.dp, u.cardBorder, RoundedCornerShape(10.dp))
                                 .clickable { actions.onDisableRoot() }
-                                .padding(horizontal = 11.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -478,6 +494,7 @@ private fun HeroStatusCard(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -590,6 +607,7 @@ private fun DeviceTelemetryCard(
                         text = verdict.badge,
                         containerColor = badgeBg,
                         contentColor = badgeFg,
+                        modifier = Modifier.widthIn(max = 156.dp),
                     )
                     Icon(
                         imageVector = Icons.Rounded.ExpandMore,
@@ -1101,6 +1119,7 @@ private fun NewMethodConfigCards(
  * - Up to date: subtle emerald check + version + quiet refresh button (NO loud blue CTA!).
  * - Update available: expands cleanly into an Indigo update row with an "Update & Patch" button.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SmartKsudUpdateStrip(
     ksuNextMode: Boolean,
@@ -1131,15 +1150,16 @@ private fun SmartKsudUpdateStrip(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = "$flavorLabel update",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = u.onIndigoContainer,
+                                maxLines = 1,
                             )
                             Text(
                                 text = "v${st.localVersion} → ${st.remoteTag}",
@@ -1147,6 +1167,7 @@ private fun SmartKsudUpdateStrip(
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 color = u.indigo,
+                                maxLines = 1,
                             )
                         }
                         Text(
@@ -1154,6 +1175,7 @@ private fun SmartKsudUpdateStrip(
                             fontSize = 11.5.sp,
                             color = u.onIndigoContainer.copy(alpha = 0.78f),
                             maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Row(
@@ -1161,7 +1183,7 @@ private fun SmartKsudUpdateStrip(
                             .clip(RoundedCornerShape(10.dp))
                             .background(MiuixTheme.colorScheme.primary)
                             .clickable(enabled = !updating) { onUpdateNow() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
@@ -1176,6 +1198,7 @@ private fun SmartKsudUpdateStrip(
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
+                            maxLines = 1,
                         )
                     }
                 }

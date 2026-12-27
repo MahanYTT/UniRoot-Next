@@ -21,6 +21,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,7 +70,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -80,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uniroot.app.BuildConfig
@@ -108,10 +113,20 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
+/** Returns a fraction of the active window height in dp (accurate across split-screen, foldables, DeX). */
+@Composable
+private fun windowHeightFraction(fraction: Float, minDp: Dp, maxDp: Dp): Dp {
+    val density = LocalDensity.current
+    val heightPx = LocalWindowInfo.current.containerSize.height
+    val windowHeightDp = with(density) { heightPx.toDp() }
+    return (windowHeightDp * fraction).coerceIn(minDp, maxDp)
+}
+
 // =========================================================================
 // 1. IN-APP GITHUB SELF-UPDATER SHEET
 // =========================================================================
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppUpdateSheet(
     state: UniUiState,
@@ -119,6 +134,7 @@ internal fun AppUpdateSheet(
 ) {
     val u = LocalUniColors.current
     val uriHandler = LocalUriHandler.current
+    val notesMaxHeight = windowHeightFraction(0.28f, 130.dp, 280.dp)
     val upd = state.appUpdateState
     val locked = upd is AppUpdateUiState.Downloading || upd is AppUpdateUiState.Verifying
 
@@ -187,9 +203,10 @@ internal fun AppUpdateSheet(
                             release != null -> "v${BuildConfig.VERSION_NAME} → ${release.tag}"
                             else -> "Installed v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             UniStatusBadge(
                                 text = deltaText,
@@ -243,7 +260,7 @@ internal fun AppUpdateSheet(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 64.dp, max = 220.dp)
+                                    .heightIn(min = 64.dp, max = notesMaxHeight)
                                     .verticalScroll(rememberScrollState()),
                             ) {
                                 val notes = release.releaseNotes.ifBlank {
@@ -364,7 +381,8 @@ internal fun AppUpdateSheet(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = "${AppUpdater.formatBytes(upd.bytesRead)} / ${AppUpdater.formatBytes(upd.totalBytes)}",
@@ -372,6 +390,9 @@ internal fun AppUpdateSheet(
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
                                 val speedStr = if (upd.speedBytesPerSec > 0) "${AppUpdater.formatBytes(upd.speedBytesPerSec)}/s" else "…"
                                 Text(
@@ -379,6 +400,7 @@ internal fun AppUpdateSheet(
                                     fontSize = 12.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = u.indigo,
+                                    maxLines = 1,
                                 )
                             }
                             LinearProgressIndicator(
@@ -625,6 +647,8 @@ internal fun UniExecutionSheet(
     actions: UniActions,
 ) {
     val u = LocalUniColors.current
+    val newMethodConsoleHeight = windowHeightFraction(0.26f, 160.dp, 300.dp)
+    val legacyConsoleHeight = windowHeightFraction(0.42f, 220.dp, 440.dp)
     val listState = rememberLazyListState()
     var showTechnicalLog by rememberSaveable(state.executionSheetVisible) { mutableStateOf(false) }
 
@@ -661,8 +685,8 @@ internal fun UniExecutionSheet(
         content = {
             if (state.newMethod) {
                 val pct = state.newMethodProgress.coerceIn(0, 100)
-                val failed = !state.running && state.newMethodStage.contains("Failed", ignoreCase = true)
-                val succeeded = !state.running && pct >= 100 && !failed
+                val failed = !state.running && state.executionSheetDismissible && pct < 100
+                val succeeded = !state.running && state.executionSheetDismissible && pct >= 100
                 val barAnim by animateFloatAsState(
                     targetValue = pct / 100f,
                     animationSpec = tween(280, easing = FastOutSlowInEasing),
@@ -735,7 +759,7 @@ internal fun UniExecutionSheet(
                     }
 
                     // Collapsible technical log
-                    val chev by animateFloatAsState(if (showTechnicalLog) 180f else 0f, tween(200), label = "exec_log_chev")
+                    val chev by animateFloatAsState(if (showTechnicalLog || failed) 180f else 0f, tween(200), label = "exec_log_chev")
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -767,7 +791,7 @@ internal fun UniExecutionSheet(
                         UniLogConsole(
                             lines = state.logLines,
                             listState = listState,
-                            modifier = Modifier.height(210.dp),
+                            modifier = Modifier.height(newMethodConsoleHeight),
                         )
                     }
 
@@ -784,6 +808,7 @@ internal fun UniExecutionSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
                         .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -796,7 +821,7 @@ internal fun UniExecutionSheet(
                     UniLogConsole(
                         lines = state.logLines,
                         listState = listState,
-                        modifier = Modifier.height(340.dp),
+                        modifier = Modifier.height(legacyConsoleHeight),
                     )
                     if (state.executionSheetDismissible) {
                         TextButton(
@@ -822,6 +847,7 @@ internal fun UniKsudUpdateSheet(
     actions: UniActions,
 ) {
     val u = LocalUniColors.current
+    val ksudLogMaxHeight = windowHeightFraction(0.28f, 130.dp, 280.dp)
     var showLog by rememberSaveable(state.ksudUpdateSheetVisible) { mutableStateOf(false) }
     val pct = state.ksudUpdateProgress.coerceIn(0, 100)
     val failed = !state.ksudUpdateRunning && state.ksudUpdateStage.startsWith("ERROR:", ignoreCase = true)
@@ -949,7 +975,7 @@ internal fun UniKsudUpdateSheet(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 90.dp, max = 220.dp)
+                                .heightIn(min = 90.dp, max = ksudLogMaxHeight)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(u.consoleBg)
                                 .border(1.dp, u.consoleBorder, RoundedCornerShape(12.dp))
@@ -1025,6 +1051,7 @@ internal fun RunLogViewerSheet(
     onDismiss: () -> Unit,
 ) {
     val u = LocalUniColors.current
+    val logConsoleHeight = windowHeightFraction(0.36f, 180.dp, 380.dp)
     var query by rememberSaveable(file?.file?.name) { mutableStateOf("") }
     val lines = remember(content, query) {
         val all = content.lines()
@@ -1067,13 +1094,25 @@ internal fun RunLogViewerSheet(
                             modifier = Modifier.padding(start = 12.dp).size(18.dp),
                         )
                     },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    imageVector = MiuixIcons.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    } else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 UniLogConsole(
                     lines = lines,
                     listState = listState,
                     emptyText = "No matching lines.",
-                    modifier = Modifier.height(280.dp),
+                    modifier = Modifier.height(logConsoleHeight),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1108,13 +1147,17 @@ internal fun UniAboutDialog(
 ) {
     val u = LocalUniColors.current
     val uriHandler = LocalUriHandler.current
+    val dialogMaxHeight = windowHeightFraction(0.68f, 260.dp, 560.dp)
     OverlayDialog(
         show = show,
         title = stringResource(R.string.about),
         onDismissRequest = onDismissRequest,
         content = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = dialogMaxHeight)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -1214,6 +1257,7 @@ internal fun ProfileManagerSheet(
     onDismiss: () -> Unit,
 ) {
     val u = LocalUniColors.current
+    val listMaxHeight = windowHeightFraction(0.56f, 240.dp, 520.dp)
     var pendingDelete by remember { mutableStateOf<DeviceProfile?>(null) }
     OverlayBottomSheet(
         show = show,
@@ -1229,7 +1273,7 @@ internal fun ProfileManagerSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
+                    .heightIn(max = listMaxHeight)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1365,6 +1409,7 @@ internal fun ProfileEditDialog(
         }
     }
 
+    val formMaxHeight = windowHeightFraction(0.56f, 240.dp, 500.dp)
     OverlayDialog(
         show = true,
         title = stringResource(if (profile == null) R.string.new_profile else R.string.edit_profile),
@@ -1373,7 +1418,7 @@ internal fun ProfileEditDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = formMaxHeight)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -1597,6 +1642,7 @@ internal fun InstantRootDialogsHost(
         )
     }
     if (state.instantRootLogVisible) {
+        val logMaxHeight = windowHeightFraction(0.48f, 200.dp, 440.dp)
         OverlayDialog(
             show = true,
             title = stringResource(R.string.instant_root_log),
@@ -1605,7 +1651,7 @@ internal fun InstantRootDialogsHost(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 400.dp)
+                        .heightIn(max = logMaxHeight)
                         .verticalScroll(rememberScrollState())
                         .clip(RoundedCornerShape(12.dp))
                         .background(u.consoleBg)

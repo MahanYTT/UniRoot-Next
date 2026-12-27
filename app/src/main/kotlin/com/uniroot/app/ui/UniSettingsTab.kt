@@ -6,7 +6,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,6 +69,7 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun UniSettingsTab(
     state: UniUiState,
@@ -91,15 +95,16 @@ internal fun UniSettingsTab(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val horizPad = if (maxWidth < 360.dp) 12.dp else 16.dp
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp)
+                .widthIn(max = 760.dp)
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = horizPad, end = horizPad, top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 1. APP UPDATES
@@ -146,22 +151,26 @@ internal fun UniSettingsTab(
                                     modifier = Modifier.size(20.dp),
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = "UniRoot Next v${BuildConfig.VERSION_NAME}",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = "Build ${BuildConfig.VERSION_CODE}",
                                         fontSize = 11.5.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = u.textTertiary,
+                                        maxLines = 1,
                                     )
                                     UniStatusBadge(text = pillText, containerColor = pillBg, contentColor = pillFg)
                                 }
@@ -599,22 +608,26 @@ internal fun UniSettingsTab(
                                     modifier = Modifier.size(64.dp),
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = stringResource(R.string.app_name),
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
+                                FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                                         fontSize = 12.sp,
                                         fontFamily = FontFamily.Monospace,
                                         color = u.textTertiary,
+                                        maxLines = 1,
                                     )
                                     UniStatusBadge(
                                         text = stringResource(R.string.made_by),
@@ -640,20 +653,24 @@ internal fun UniSettingsTab(
                                 .clickable { uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next") }
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "GitHub Repository",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MiuixTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "github.com/MahanYTT/UniRoot-Next",
                                     fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = u.indigo,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Icon(
@@ -805,7 +822,7 @@ private fun DynamicKsudRow(
         )
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(u.roseContainer)
                 .clickable { onDelete() },
@@ -815,7 +832,7 @@ private fun DynamicKsudRow(
                 imageVector = Icons.Rounded.DeleteOutline,
                 contentDescription = "Delete",
                 tint = u.rose,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(17.dp),
             )
         }
     }

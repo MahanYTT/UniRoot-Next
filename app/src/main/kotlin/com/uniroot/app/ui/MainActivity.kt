@@ -21,9 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.uniroot.app.R
 import com.uniroot.app.engine.AppUpdateUiState
@@ -181,76 +182,26 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
 
         setContent {
             @Suppress("UNUSED_EXPRESSION") permissionTick
-            val context = LocalContext.current
             val rooted by engine.rooted.collectAsState()
             val logs by engine.logLines.collectAsState()
             val running by engine.running.collectAsState()
 
-            val activeProfile = profiles.firstOrNull { it.name == selectedProfileName }
-            val verdict = DeviceInfoPanel.evaluateCompatibility(
-                telemetry = telemetry,
-                newMethod = newMethod,
-                selectedProfile = activeProfile,
-                autoMatched = autoMatched,
-                shizukuActive = shizukuActive,
-                shizukuPermitted = shizukuPermitted,
-            )
-
-            UniApp(
-                state = UniUiState(
-                    tab = tab,
-                    newMethod = newMethod,
-                    ksuNextMode = ksuNextMode,
-                    rooted = rooted,
-                    running = running,
+            val activeProfile = remember(profiles, selectedProfileName) {
+                profiles.firstOrNull { it.name == selectedProfileName }
+            }
+            val verdict = remember(telemetry, newMethod, activeProfile, autoMatched, shizukuActive, shizukuPermitted) {
+                DeviceInfoPanel.evaluateCompatibility(
                     telemetry = telemetry,
-                    telemetryRefreshing = telemetryRefreshing,
-                    compatibility = verdict,
-                    shizukuEnabled = shizukuEnabled,
+                    newMethod = newMethod,
+                    selectedProfile = activeProfile,
+                    autoMatched = autoMatched,
                     shizukuActive = shizukuActive,
                     shizukuPermitted = shizukuPermitted,
-                    profiles = profiles,
-                    selectedProfileName = selectedProfileName,
-                    useLatestKsu = useLatestKsu,
-                    latestKsuTag = latestKsuTag,
-                    autoRootOnBoot = autoRootOnBoot,
-                    rmgStatus = rmgStatus,
-                    executionSheetVisible = sheetVisible,
-                    executionSheetDismissible = sheetDismissible,
-                    logLines = logs,
-                    runLogs = runLogs,
-                    logViewerFile = logViewerFile,
-                    logViewerContent = logViewerContent,
-                    instantRootEnabled = instantRootEnabled,
-                    instantRootInstalled = instantRootInstalled,
-                    instantRootOfferVisible = instantRootOfferVisible,
-                    keepInstantRootVisible = keepInstantRootVisible,
-                    instantRootInstallVisible = instantRootInstallVisible,
-                    instantRootLogVisible = instantRootLogVisible,
-                    instantRootLogContent = instantRootLogContent,
-                    superuserNeededVisible = superuserNeededVisible,
-                    injectConfirmVisible = injectConfirmVisible,
-                    newMethodBootEnabled = newMethodBootEnabled,
-                    newMethodAutoSoftReboot = newMethodSoftReboot,
-                    newMethodProgress = newMethodProgress,
-                    newMethodStage = newMethodStage,
-                    ksudNextProfiles = ksudNextProfiles,
-                    ksudNextProfileId = ksudNextProfileId,
-                    ksudClassicProfiles = ksudClassicProfiles,
-                    ksudClassicProfileId = ksudClassicProfileId,
-                    ksudCheckState = ksudCheckState,
-                    ksudUpdateRunning = ksudUpdateRunning,
-                    ksudUpdateLog = ksudUpdateLog,
-                    ksudUpdateSheetVisible = ksudUpdateSheetVisible,
-                    ksudUpdateProgress = ksudUpdateProgress,
-                    ksudUpdateStage = ksudUpdateStage,
-                    appUpdateState = appUpdateState,
-                    appUpdateSheetVisible = appUpdateSheetVisible,
-                    appUpdateBannerDismissedTag = appUpdateBannerDismissedTag,
-                    autoCheckAppUpdates = autoCheckAppUpdates,
-                    settingsScrollTarget = settingsScrollTarget,
-                ),
-                actions = object : UniActions {
+                )
+            }
+
+            val actions = remember {
+                object : UniActions {
                     override fun onTabSelected(tab: UniTab) { this@MainActivity.tab = tab }
                     override fun onRun() { if (newMethod) launchNewMethod() else launchRun() }
                     override fun onReopenExecutionSheet() { sheetVisible = true }
@@ -419,7 +370,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         engine.addOrUpdateProfile(profile, originalName)
                         refreshProfiles()
                         selectedProfileName = profile.name
-                        Toast.makeText(context, R.string.profile_saved, Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, R.string.profile_saved, Toast.LENGTH_SHORT).show()
                     }
 
                     override fun onProfileDelete(name: String) {
@@ -434,7 +385,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         useLatestKsu = enabled
                         engine.useLatestKsu = enabled
                         if (enabled) {
-                            Toast.makeText(context, R.string.use_latest_enabled_toast, Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@MainActivity, R.string.use_latest_enabled_toast, Toast.LENGTH_LONG).show()
                         }
                     }
 
@@ -442,7 +393,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
 
                     override fun onAutoRootChanged(enabled: Boolean) {
                         if (enabled && instantRootEnabled) {
-                            Toast.makeText(context, R.string.auto_root_exclusive, Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@MainActivity, R.string.auto_root_exclusive, Toast.LENGTH_LONG).show()
                             return
                         }
                         autoRootOnBoot = enabled
@@ -550,8 +501,16 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
 
                     // Run logs
                     override fun onRunLogOpen(file: RunLogFile) {
-                        logViewerContent = runCatching { file.file.readText() }.getOrDefault("")
                         logViewerFile = file
+                        logViewerContent = "Loading log…"
+                        lifecycleScope.launch {
+                            val text = withContext(Dispatchers.IO) {
+                                runCatching { file.file.readText() }.getOrDefault("")
+                            }
+                            if (logViewerFile == file) {
+                                logViewerContent = text
+                            }
+                        }
                     }
                     override fun onRunLogShare(file: RunLogFile) = shareRunLog(file.file)
                     override fun onRunLogDelete(file: RunLogFile) {
@@ -625,9 +584,71 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     override fun onConsumeSettingsScrollTarget() {
                         settingsScrollTarget = null
                     }
-                },
+                }
+            }
+
+            UniApp(
+                state = UniUiState(
+                    tab = tab,
+                    newMethod = newMethod,
+                    ksuNextMode = ksuNextMode,
+                    rooted = rooted,
+                    running = running,
+                    telemetry = telemetry,
+                    telemetryRefreshing = telemetryRefreshing,
+                    compatibility = verdict,
+                    shizukuEnabled = shizukuEnabled,
+                    shizukuActive = shizukuActive,
+                    shizukuPermitted = shizukuPermitted,
+                    profiles = profiles,
+                    selectedProfileName = selectedProfileName,
+                    useLatestKsu = useLatestKsu,
+                    latestKsuTag = latestKsuTag,
+                    autoRootOnBoot = autoRootOnBoot,
+                    rmgStatus = rmgStatus,
+                    executionSheetVisible = sheetVisible,
+                    executionSheetDismissible = sheetDismissible,
+                    logLines = logs,
+                    runLogs = runLogs,
+                    logViewerFile = logViewerFile,
+                    logViewerContent = logViewerContent,
+                    instantRootEnabled = instantRootEnabled,
+                    instantRootInstalled = instantRootInstalled,
+                    instantRootOfferVisible = instantRootOfferVisible,
+                    keepInstantRootVisible = keepInstantRootVisible,
+                    instantRootInstallVisible = instantRootInstallVisible,
+                    instantRootLogVisible = instantRootLogVisible,
+                    instantRootLogContent = instantRootLogContent,
+                    superuserNeededVisible = superuserNeededVisible,
+                    injectConfirmVisible = injectConfirmVisible,
+                    newMethodBootEnabled = newMethodBootEnabled,
+                    newMethodAutoSoftReboot = newMethodSoftReboot,
+                    newMethodProgress = newMethodProgress,
+                    newMethodStage = newMethodStage,
+                    ksudNextProfiles = ksudNextProfiles,
+                    ksudNextProfileId = ksudNextProfileId,
+                    ksudClassicProfiles = ksudClassicProfiles,
+                    ksudClassicProfileId = ksudClassicProfileId,
+                    ksudCheckState = ksudCheckState,
+                    ksudUpdateRunning = ksudUpdateRunning,
+                    ksudUpdateLog = ksudUpdateLog,
+                    ksudUpdateSheetVisible = ksudUpdateSheetVisible,
+                    ksudUpdateProgress = ksudUpdateProgress,
+                    ksudUpdateStage = ksudUpdateStage,
+                    appUpdateState = appUpdateState,
+                    appUpdateSheetVisible = appUpdateSheetVisible,
+                    appUpdateBannerDismissedTag = appUpdateBannerDismissedTag,
+                    autoCheckAppUpdates = autoCheckAppUpdates,
+                    settingsScrollTarget = settingsScrollTarget,
+                ),
+                actions = actions,
             )
         }
+        setupSystemBars()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
         setupSystemBars()
     }
 
@@ -1385,6 +1406,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun setupSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         val controller = window.decorView.windowInsetsController ?: return
         val lightStatus = if (resources.getBoolean(R.bool.window_light_status_bar)) {
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
