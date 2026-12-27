@@ -911,6 +911,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
             var rc = -1
             var active = true
             var engineSuccess = false
+            var bootMarked = false
             try {
                 rc = withContext(Dispatchers.IO) {
                     DfEngine.run(
@@ -919,11 +920,21 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         newMethodSoftReboot,
                         { line ->
                             engine.appendLog(line.trimEnd())
-                            if (line.contains("***SUCCESS***")) engineSuccess = true
+                            if (line.contains("***SUCCESS***")) {
+                                engineSuccess = true
+                                if (!bootMarked) {
+                                    bootMarked = true
+                                    NewMethodBootReceiver.markBootSucceeded(this@MainActivity)
+                                }
+                            }
                             // ksud's emulated soft-reboot can kill the app before the
                             // coroutine's finally block runs. Finalize at the engine's
                             // last line so a successful root never ends up as "interrupted".
                             if (engineSuccess && line.contains("* cache dropped")) {
+                                if (!bootMarked) {
+                                    bootMarked = true
+                                    NewMethodBootReceiver.markBootSucceeded(this@MainActivity)
+                                }
                                 runCatching {
                                     engine.endRunLog("Success", profileLabel,
                                         android.os.SystemClock.elapsedRealtime() - t0)
@@ -945,7 +956,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 if (rc == 0) {
                     newMethodProgress = 100
                     newMethodStage = "Phone rooted ✓"
-                    NewMethodBootReceiver.markBootSucceeded(this@MainActivity)
+                    if (!bootMarked) {
+                        bootMarked = true
+                        NewMethodBootReceiver.markBootSucceeded(this@MainActivity)
+                    }
                     engine.markRooted("DF", if (ksuNextMode) "kernelsu_next" else "kernelsu")
                     Toast.makeText(this@MainActivity, R.string.phone_rooted_toast, Toast.LENGTH_LONG).show()
                     refreshTelemetryAndRoot()

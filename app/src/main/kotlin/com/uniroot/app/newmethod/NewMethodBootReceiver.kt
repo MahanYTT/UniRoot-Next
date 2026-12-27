@@ -16,7 +16,8 @@ import android.util.Log
  *
  * Only [Intent.ACTION_BOOT_COMPLETED] is handled: it is delivered after the
  * user's first unlock, so credential-encrypted app storage is already
- * available. [alreadySucceededThisBoot] (backed by [Settings.Global.BOOT_COUNT])
+ * available. [alreadySucceededThisBoot] (backed by `/system/bin/su`,
+ * `/proc/sys/kernel/random/boot_id`, and [Settings.Global.BOOT_COUNT] fallback)
  * and the /dev/df guard prevent a second run after a soft reboot.
  *
  * The old auto-root (profiles / ghostlock, AutoRoot.kt) is untouched.

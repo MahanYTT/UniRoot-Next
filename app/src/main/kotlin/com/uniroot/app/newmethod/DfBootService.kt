@@ -8,7 +8,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import java.io.File
@@ -82,14 +84,32 @@ internal object DfBootRunner {
                     return true
                 }
                 bootLog(appContext, "=== boot attempt $attempt/$MAX_ATTEMPTS ($mode) ===")
+                var engineSuccess = false
+                var bootMarked = false
                 val rc = DfEngine.run(appContext, next, softReboot, { msg ->
-                    bootLog(appContext, msg.trim())
+                    val trimmed = msg.trim()
+                    bootLog(appContext, trimmed)
+                    // Persist the boot marker as soon as the engine reports success so Classic
+                    // ksud's emulated_soft_reboot (which kills the app before DfEngine.run()
+                    // returns) cannot trigger a second exploit run on the next BOOT_COMPLETED.
+                    if (trimmed.contains("***SUCCESS***")) {
+                        engineSuccess = true
+                        if (!bootMarked) {
+                            bootMarked = true
+                            NewMethodBootReceiver.markBootSucceeded(appContext)
+                        }
+                    } else if (engineSuccess && !bootMarked && trimmed.contains("* cache dropped")) {
+                        bootMarked = true
+                        NewMethodBootReceiver.markBootSucceeded(appContext)
+                    }
                 }, { _, _ -> })
                 bootLog(appContext, "=== attempt $attempt rc=$rc ===")
                 if (rc == 0 || File("/dev/df").exists()) {
-                    NewMethodBootReceiver.markBootSucceeded(appContext)
+                    if (!bootMarked) {
+                        NewMethodBootReceiver.markBootSucceeded(appContext)
+                    }
                     if (next) {
-                        DfEngine.finishNextPostRoot(softReboot) { msg ->
+                        DfEngine.finishNextPostRoot(softReboot, isCancelled) { msg ->
                             bootLog(appContext, msg.trim())
                         }
                     }
@@ -102,6 +122,7 @@ internal object DfBootRunner {
                         waited += 1_000
                     }
                     if (File("/dev/df").exists()) {
+                        NewMethodBootReceiver.markBootSucceeded(appContext)
                         bootLog(appContext, "hooked between attempts — done")
                         return true
                     }
@@ -142,34 +163,64 @@ internal object DfBootRunner {
  */
 class DfBootService : Service() {
 
-    @Volatile private var cancelled = false
-    private val worker = java.util.concurrent.atomic.AtomicReference<Thread?>(null)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var destroyed = false
+    private var latestStartId = -1
+    private var activeWorker: Thread? = null
+    private var activeCancel: AtomicBoolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        cancelled = false
+        destroyed = false
+        latestStartId = startId
+        // Always call startForeground() on each startForegroundService() command so Android
+        // never throws ForegroundServiceDidNotStartInTimeException when a new startId arrives.
         if (!startAsForeground()) {
-            DfBootJobService.schedule(applicationContext)
-            runCatching { stopSelf(startId) }
-            return START_NOT_STICKY
-        }
-        val t = Thread({
-            try {
-                DfBootRunner.runBoot(applicationContext, "service") { cancelled }
-            } finally {
-                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            if (activeWorker == null) {
+                DfBootJobService.schedule(applicationContext)
                 runCatching { stopSelf(startId) }
             }
+            return START_NOT_STICKY
+        }
+        // Coalesce overlapping start commands onto the active worker so a second start
+        // never strips foreground status or stops the service while work is in flight.
+        if (activeWorker != null) {
+            DfBootRunner.bootLog(applicationContext, "DfBootService already running — coalescing startId=$startId")
+            return START_NOT_STICKY
+        }
+        val runCancelled = AtomicBoolean(false)
+        lateinit var workerThread: Thread
+        workerThread = Thread({
+            try {
+                DfBootRunner.runBoot(applicationContext, "service") { runCancelled.get() }
+            } finally {
+                mainHandler.post {
+                    if (!destroyed && activeWorker === workerThread) {
+                        activeWorker = null
+                        activeCancel = null
+                        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+                        if (latestStartId >= 0) {
+                            runCatching { stopSelf(latestStartId) }
+                        } else {
+                            runCatching { stopSelf() }
+                        }
+                    }
+                }
+            }
         }, "uniroot-dfboot")
-        worker.set(t)
-        t.start()
+        activeWorker = workerThread
+        activeCancel = runCancelled
+        workerThread.start()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        cancelled = true
-        worker.get()?.interrupt()
+        destroyed = true
+        activeCancel?.set(true)
+        activeWorker?.interrupt()
+        activeWorker = null
+        activeCancel = null
         super.onDestroy()
     }
 
@@ -211,10 +262,14 @@ class DfBootService : Service() {
     }
 
     private fun handleTimeout(startId: Int) {
-        cancelled = true
+        activeCancel?.set(true)
+        activeWorker?.interrupt()
+        activeWorker = null
+        activeCancel = null
+        val stopId = maxOf(startId, latestStartId)
         DfBootRunner.bootLog(applicationContext, "shortService timeout — stopping boot service")
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-        runCatching { stopSelf(startId) }
+        runCatching { stopSelf(stopId) }
     }
 
     companion object {

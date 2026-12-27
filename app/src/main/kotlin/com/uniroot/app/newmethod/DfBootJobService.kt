@@ -6,8 +6,10 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * JobScheduler fallback for boot auto-root. Used when the boot-time
@@ -17,28 +19,45 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class DfBootJobService : JobService() {
 
-    @Volatile private var cancelled = false
-    private val worker = AtomicReference<Thread?>(null)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeWorker: Thread? = null
+    private var activeCancel: AtomicBoolean? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        cancelled = false
-        val t = Thread({
+        if (activeWorker != null) {
+            DfBootRunner.bootLog(applicationContext, "DfBootJobService already running — skipping overlap")
+            return false
+        }
+        val jobCancelled = AtomicBoolean(false)
+        lateinit var workerThread: Thread
+        workerThread = Thread({
             var ok = false
             try {
-                ok = DfBootRunner.runBoot(applicationContext, "job") { cancelled }
+                ok = DfBootRunner.runBoot(applicationContext, "job") { jobCancelled.get() }
             } finally {
                 DfBootRunner.bootLog(applicationContext, "job finished ok=$ok")
-                runCatching { jobFinished(params, false) }
+                mainHandler.post {
+                    if (activeWorker === workerThread) {
+                        activeWorker = null
+                        activeCancel = null
+                    }
+                    if (!jobCancelled.get()) {
+                        runCatching { jobFinished(params, false) }
+                    }
+                }
             }
         }, "uniroot-dfboot-job")
-        worker.set(t)
-        t.start()
+        activeWorker = workerThread
+        activeCancel = jobCancelled
+        workerThread.start()
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        cancelled = true
-        worker.get()?.interrupt()
+        activeCancel?.set(true)
+        activeWorker?.interrupt()
+        activeWorker = null
+        activeCancel = null
         return false
     }
 

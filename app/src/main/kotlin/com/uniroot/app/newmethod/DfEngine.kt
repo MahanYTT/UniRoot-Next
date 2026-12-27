@@ -126,38 +126,73 @@ object DfEngine {
      *
      * Runs after [run] returns 0:
      *  1. Waits briefly for daemonized `ksud late-load` to finish mounting modules.
-     *  2. Unmounts the temporary `/system/bin/atrace` bind-mount and drops page cache
-     *     so `/system/bin/logcat` returns to the stock ELF binary (preventing any
-     *     recursive mount storm when logcat runs).
+     *  2. Drops page cache first so `/system/bin/logcat` returns to the stock ELF
+     *     binary (stopping any new recursive `/system/bin/atrace` bind-mounts), then
+     *     loops `umount -l /system/bin/atrace` in PID 1's mount namespace and the
+     *     current namespace until no stacked mounts remain.
      *  3. When [softReboot] is true, restarts only `zygote` (`setprop ctl.restart zygote`),
      *     which restarts `system_server`, SystemUI, and apps cleanly without stopping
      *     `surfaceflinger` or breaking `apexservice`.
      *
+     * Respects [isCancelled] and thread interruption so a cancelled boot service/job
+     * will not proceed to restart `zygote`.
+     *
      * Requires superuser access for this app in KernelSU Next Manager; returns false if
-     * `su` is not yet granted.
+     * `su` is not yet granted or if cancelled.
      */
-    fun finishNextPostRoot(softReboot: Boolean, onLog: (String) -> Unit): Boolean {
+    fun finishNextPostRoot(
+        softReboot: Boolean,
+        isCancelled: () -> Boolean = { false },
+        onLog: (String) -> Unit,
+    ): Boolean {
         fun report(line: String) {
             Log.i(TAG, line)
             onLog(line)
         }
+        if (isCancelled() || Thread.currentThread().isInterrupted) return false
+
         // Let daemonized ksud late-load finish metamodule::exec_mount_script & stages.
-        runCatching { Thread.sleep(1_800L) }
+        try {
+            Thread.sleep(1_800L)
+        } catch (ie: InterruptedException) {
+            Thread.currentThread().interrupt()
+            report("[Engine] Post-root cleanup cancelled.")
+            return false
+        }
+        if (isCancelled()) {
+            report("[Engine] Post-root cleanup cancelled.")
+            return false
+        }
 
         val cleanupOk = runSu(
-            "nsenter -t 1 -m -- umount -l /system/bin/atrace 2>/dev/null; " +
-                "umount -l /system/bin/atrace 2>/dev/null; " +
-                "echo 3 > /proc/sys/vm/drop_caches"
+            "echo 3 > /proc/sys/vm/drop_caches || exit 1; " +
+                "i=0; while [ \$i -lt 256 ] && nsenter -t 1 -m -- umount -l /system/bin/atrace 2>/dev/null; do i=\$((i+1)); done; " +
+                "i=0; while [ \$i -lt 256 ] && umount -l /system/bin/atrace 2>/dev/null; do i=\$((i+1)); done; " +
+                "true"
         )
         if (!cleanupOk) {
             report("[Engine] Post-root cleanup/soft-reboot requires granting UniRoot Next superuser in KernelSU Next Manager.")
             return false
         }
-        report("[Engine] Cleaned /system/bin/atrace mount and restored /system/bin/logcat page cache.")
+        report("[Engine] Restored /system/bin/logcat page cache and cleaned /system/bin/atrace mounts.")
 
         if (softReboot) {
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
+                return false
+            }
             report("[Engine] Triggering safe framework soft reboot (ctl.restart zygote)…")
-            runCatching { Thread.sleep(400L) }
+            try {
+                Thread.sleep(400L)
+            } catch (ie: InterruptedException) {
+                Thread.currentThread().interrupt()
+                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
+                return false
+            }
+            if (isCancelled()) {
+                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
+                return false
+            }
             val restarted = runSu("setprop ctl.restart zygote")
             if (!restarted) {
                 report("[Engine] Failed to trigger ctl.restart zygote.")
@@ -167,9 +202,27 @@ object DfEngine {
         return true
     }
 
-    private fun runSu(cmd: String): Boolean = runCatching {
-        val p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
-        p.inputStream.bufferedReader().readText()
-        p.waitFor() == 0
-    }.getOrDefault(false)
+    private fun runSu(cmd: String, timeoutSec: Long = 15L): Boolean {
+        var p: Process? = null
+        return try {
+            p = ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+            val proc = p
+            val drain = Thread {
+                runCatching { proc.inputStream.bufferedReader().readText() }
+            }.apply { isDaemon = true; start() }
+            val finished = proc.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return false
+            }
+            drain.join(1_000L)
+            proc.exitValue() == 0
+        } catch (ie: InterruptedException) {
+            p?.destroyForcibly()
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
 }
