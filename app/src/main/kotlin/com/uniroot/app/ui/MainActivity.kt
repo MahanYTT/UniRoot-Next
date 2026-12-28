@@ -993,12 +993,20 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         )
                     }
                     if (ksuNextMode) {
-                        val postOk = withContext(Dispatchers.IO) {
+                        val postStatus = withContext(Dispatchers.IO) {
                             DfEngine.finishNextPostRoot(newMethodSoftReboot) { line ->
                                 engine.appendLog(line)
                             }
                         }
-                        if (!newMethodSoftReboot || !postOk) {
+                        if (postStatus == DfEngine.PostRootStatus.SU_DENIED) {
+                            newMethodStage = "Grant SU in KernelSU Next Manager"
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Grant UniRoot Next superuser in KernelSU Next Manager for cleanup & soft reboot",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                        if (!newMethodSoftReboot || postStatus != DfEngine.PostRootStatus.OK) {
                             delay(2_000)
                             restartKsuManager()
                         }

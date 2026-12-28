@@ -3,6 +3,7 @@ package com.uniroot.app.newmethod
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -109,8 +110,12 @@ internal object DfBootRunner {
                         NewMethodBootReceiver.markBootSucceeded(appContext)
                     }
                     if (next) {
-                        DfEngine.finishNextPostRoot(softReboot, isCancelled) { msg ->
+                        val postStatus = DfEngine.finishNextPostRoot(softReboot, isCancelled) { msg ->
                             bootLog(appContext, msg.trim())
+                        }
+                        bootLog(appContext, "post-root status=$postStatus")
+                        if (postStatus == DfEngine.PostRootStatus.SU_DENIED) {
+                            notifySuGrantRequired(appContext)
                         }
                     }
                     return true
@@ -145,6 +150,39 @@ internal object DfBootRunner {
         } finally {
             runCatching { wl.release() }
             running.set(false)
+        }
+    }
+
+    private fun notifySuGrantRequired(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val channelId = "df_boot_action"
+            if (nm.getNotificationChannel(channelId) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        channelId,
+                        "Boot root action required",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    )
+                )
+            }
+            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.rifsxd.ksunext")
+                ?: context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val pi = launchIntent?.let {
+                PendingIntent.getActivity(
+                    context,
+                    0,
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
+            val builder = Notification.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("UniRoot Next: Superuser required")
+                .setContentText("Grant UniRoot Next root in KernelSU Next Manager to enable cleanup & soft reboot.")
+                .setAutoCancel(true)
+            if (pi != null) builder.setContentIntent(pi)
+            nm.notify(7104, builder.build())
         }
     }
 }
