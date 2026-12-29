@@ -93,6 +93,7 @@ import com.uniroot.app.engine.AppReleaseInfo
 import com.uniroot.app.engine.AppUpdateUiState
 import com.uniroot.app.engine.AppUpdater
 import com.uniroot.app.engine.DeviceProfile
+import com.uniroot.app.engine.ExploitMethod
 import com.uniroot.app.engine.RunLogFile
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -658,9 +659,23 @@ internal fun UniExecutionSheet(
         }
     }
 
+    val sheetTitle = if (state.executionStagingOnly) {
+        when (state.method) {
+            ExploitMethod.Wacom -> "Wacom HID Payload"
+            ExploitMethod.Timer -> "Timer Payload"
+            else -> "Staging Payload"
+        }
+    } else {
+        when (state.method) {
+            ExploitMethod.DirtyFrag -> "DirtyFrag Root"
+            ExploitMethod.Legacy -> stringResource(R.string.log_title)
+            ExploitMethod.Wacom -> "Wacom HID Root"
+            ExploitMethod.Timer -> "POSIX Timer Root"
+        }
+    }
     OverlayBottomSheet(
         show = state.executionSheetVisible,
-        title = if (state.newMethod) "DirtyFrag Root" else stringResource(R.string.log_title),
+        title = sheetTitle,
         allowDismiss = state.executionSheetDismissible,
         onDismissRequest = actions::onCloseExecutionSheet,
         startAction = {
@@ -683,7 +698,7 @@ internal fun UniExecutionSheet(
             }
         },
         content = {
-            if (state.newMethod) {
+            if (state.method != ExploitMethod.Legacy && !state.executionStagingOnly) {
                 val pct = state.newMethodProgress.coerceIn(0, 100)
                 val failed = !state.running && state.executionSheetDismissible && pct < 100
                 val succeeded = !state.running && state.executionSheetDismissible && pct >= 100
@@ -692,12 +707,27 @@ internal fun UniExecutionSheet(
                     animationSpec = tween(280, easing = FastOutSlowInEasing),
                     label = "exec_bar",
                 )
-                val steps = listOf(
-                    0 to "Load DF native engine",
-                    40 to "Allocate IPsec SA & SPI",
-                    58 to "Stage ksud & arm exploit",
-                    92 to if (state.newMethodAutoSoftReboot) "Root active & soft reboot" else "Root active",
-                )
+                val timerSamsung = state.timerEffectiveSamsung()
+                val steps = when (state.method) {
+                    ExploitMethod.Wacom -> listOf(
+                        0 to "Stage Wacom HID payload via Shizuku",
+                        35 to "Run s26u_99491 chain",
+                        72 to "Late-load KernelSU module",
+                        92 to "Root active & restart manager",
+                    )
+                    ExploitMethod.Timer -> listOf(
+                        0 to "Stage timer binary & kernel profiles",
+                        30 to if (timerSamsung) "Run Samsung fake chain" else "Run foreground shell stage",
+                        62 to if (timerSamsung) "Poll KernelSU su" else "Late-load KernelSU (timer fake)",
+                        92 to "Root active & options",
+                    )
+                    else -> listOf(
+                        0 to "Load DF native engine",
+                        40 to "Allocate IPsec SA & SPI",
+                        58 to "Stage ksud & arm exploit",
+                        92 to if (state.newMethodAutoSoftReboot) "Root active & soft reboot" else "Root active",
+                    )
+                }
 
                 Column(
                     modifier = Modifier
@@ -813,11 +843,20 @@ internal fun UniExecutionSheet(
                         .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    UniStatusBadge(
-                        text = if (state.shizukuEnabled) "Shizuku · UID 2000" else "Local · App Context",
-                        containerColor = u.indigoContainer,
-                        contentColor = u.onIndigoContainer,
-                    )
+                    if (state.executionStagingOnly) {
+                        Text(
+                            text = state.newMethodStage.ifBlank { if (state.running) "Working…" else "Done" },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (!state.running && state.newMethodProgress < 100) u.rose else MiuixTheme.colorScheme.onSurface,
+                        )
+                    } else {
+                        UniStatusBadge(
+                            text = if (state.shizukuEnabled) "Shizuku · UID 2000" else "Local · App Context",
+                            containerColor = u.indigoContainer,
+                            contentColor = u.onIndigoContainer,
+                        )
+                    }
                     UniLogConsole(
                         lines = state.logLines,
                         listState = listState,
@@ -1213,6 +1252,14 @@ internal fun UniAboutDialog(
                     modifier = Modifier.clickable {
                         uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next")
                     },
+                )
+                Text(
+                    text = "Exploit backends: 1Root-S26 (MIT, woshigenm) for Wacom HID CVE-2026-99491 · " +
+                        "Chillet's Laboratory (MIT, kpgc10kai) for POSIX CPU timer CVE-2026-98260 · " +
+                        "Samsung ksud from diabl0w/KernelSU. See assets/*/NOTICE.txt.",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
                 )
                 Text(
                     text = stringResource(R.string.disclaimer),

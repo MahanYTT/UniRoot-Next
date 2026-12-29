@@ -32,9 +32,20 @@ import com.uniroot.app.engine.AppUpdater
 import com.uniroot.app.engine.DeviceInfoPanel
 import com.uniroot.app.engine.DeviceProfile
 import com.uniroot.app.engine.DeviceTelemetry
+import com.uniroot.app.engine.ExploitMethod
 import com.uniroot.app.engine.InstantRoot
 import com.uniroot.app.engine.RootEngine
 import com.uniroot.app.engine.RunLogFile
+import com.uniroot.app.engine.ShizukuShell
+import com.uniroot.app.engine.SuManager
+import com.uniroot.app.engine.SuManagers
+import com.uniroot.app.engine.TimerCatalog
+import com.uniroot.app.engine.TimerEngine
+import com.uniroot.app.engine.TimerInfo
+import com.uniroot.app.engine.TimerOutcome
+import com.uniroot.app.engine.WacomEngine
+import com.uniroot.app.engine.WacomOutcome
+import com.uniroot.app.engine.WacomProfileOption
 import com.uniroot.app.newmethod.DfEngine
 import com.uniroot.app.newmethod.DfKsudUpdater
 import com.uniroot.app.newmethod.KsudClassicProfiles
@@ -57,6 +68,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
 
     // Navigation & Defaults (New Exploit + KernelSU Next first and default)
     private var tab by mutableStateOf(UniTab.HOME)
+    private var rootMethod by mutableStateOf(ExploitMethod.DirtyFrag)
     private var newMethod by mutableStateOf(true)
     private var ksuNextMode by mutableStateOf(true)
     private var settingsScrollTarget by mutableStateOf<String?>(null)
@@ -77,9 +89,30 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     private var autoRootOnBoot by mutableStateOf(false)
     private var rmgStatus by mutableStateOf("")
 
+    // Shared Shizuku-manager state (Wacom HID / POSIX timer)
+    private var suManagers by mutableStateOf<List<SuManager>>(emptyList())
+    private var selectedManagerPackage by mutableStateOf<String?>(null)
+    private var disableModules by mutableStateOf(false)
+
+    // Wacom HID (CVE-2026-99491) state
+    private var wacomProfiles by mutableStateOf<List<WacomProfileOption>>(emptyList())
+    private var wacomProfileOverride by mutableStateOf("auto")
+
+    // POSIX CPU timer (CVE-2026-98260) state
+    private var timerSamsungMode by mutableStateOf(false)
+    private var timerForceProfile by mutableStateOf(false)
+    private var timerKeepPermissive by mutableStateOf(false)
+    private var timerSoftRestart by mutableStateOf(false)
+    private var timerProfileOverride by mutableStateOf("")
+    private var timerCatalog by mutableStateOf<TimerCatalog?>(null)
+    private var timerInfo by mutableStateOf<TimerInfo?>(null)
+    private var timerSamsungManagerProblem by mutableStateOf<String?>(null)
+
     // Execution sheet & logs
     private var sheetVisible by mutableStateOf(false)
     private var sheetDismissible by mutableStateOf(false)
+    private var executionStagingOnly by mutableStateOf(false)
+    private var timerInfoGen = 0
     private var permissionTick by mutableIntStateOf(0)
     private var runLogs by mutableStateOf(listOf<RunLogFile>())
     private var logViewerFile by mutableStateOf<RunLogFile?>(null)
@@ -137,8 +170,20 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         autoRootOnBoot = engine.autoRootOnBoot
         ksuNextMode = engine.ksuFlavor == "kernelsu_next"
 
-        // Default to New Exploit on fresh install; preserve saved preference for returning users.
-        newMethod = cePrefs.getBoolean("root_method_new", true)
+        // Restore the selected exploit backend (migrating root_method_new on upgrade).
+        rootMethod = engine.exploitMethod
+        newMethod = rootMethod == ExploitMethod.DirtyFrag
+        wacomProfileOverride = engine.wacomProfileOverride
+        wacomProfiles = WacomEngine.listProfiles(this)
+        timerSamsungMode = engine.timerSamsungMode
+        timerForceProfile = engine.timerForceProfile
+        timerKeepPermissive = engine.timerKeepPermissive
+        timerSoftRestart = engine.timerSoftRestart
+        timerProfileOverride = engine.timerProfileOverride
+        disableModules = SuManagers.disableModules(this)
+        selectedManagerPackage = SuManagers.savedPackage(this)
+        timerSamsungManagerProblem = TimerEngine.samsungManagerProblem(this)
+        refreshTimerCatalog()
 
         // Ensure DE boot prefs mirror default/active flavor so DfBootService never silently uses Classic.
         if (!dePrefs.contains(NewMethodBootReceiver.PREF_NEXT)) {
@@ -189,7 +234,13 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
             val activeProfile = remember(profiles, selectedProfileName) {
                 profiles.firstOrNull { it.name == selectedProfileName }
             }
-            val verdict = remember(telemetry, newMethod, activeProfile, autoMatched, shizukuActive, shizukuPermitted) {
+            val activeManager = remember(suManagers, selectedManagerPackage) {
+                suManagers.firstOrNull { it.packageName == selectedManagerPackage }
+            }
+            val verdict = remember(
+                telemetry, rootMethod, activeProfile, autoMatched, shizukuActive, shizukuPermitted,
+                activeManager, suManagers, timerCatalog, timerSamsungMode, timerSamsungManagerProblem,
+            ) {
                 DeviceInfoPanel.evaluateCompatibility(
                     telemetry = telemetry,
                     newMethod = newMethod,
@@ -197,23 +248,69 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     autoMatched = autoMatched,
                     shizukuActive = shizukuActive,
                     shizukuPermitted = shizukuPermitted,
+                    method = rootMethod,
+                    selectedManager = activeManager,
+                    timerCatalog = timerCatalog,
+                    timerSamsungMode = timerSamsungMode,
+                    timerSamsungManagerProblem = timerSamsungManagerProblem,
+                    hasAnyManager = suManagers.isNotEmpty(),
                 )
             }
 
             val actions = remember {
                 object : UniActions {
                     override fun onTabSelected(tab: UniTab) { this@MainActivity.tab = tab }
-                    override fun onRun() { if (newMethod) launchNewMethod() else launchRun() }
+                    override fun onRun() {
+                        when (rootMethod) {
+                            ExploitMethod.DirtyFrag -> launchNewMethod()
+                            ExploitMethod.Legacy -> launchRun()
+                            ExploitMethod.Wacom -> launchWacom()
+                            ExploitMethod.Timer -> launchTimer()
+                        }
+                    }
                     override fun onReopenExecutionSheet() { sheetVisible = true }
                     override fun onDisableRoot() = disableRoot()
                     override fun onOpenActiveManager() = openActiveManager()
                     override fun onRefreshTelemetry() = refreshTelemetryAndRoot()
                     override fun onCopyDiagnostics() {
                         val activeProf = profiles.firstOrNull { it.name == selectedProfileName }
+                        val mgr = suManagers.firstOrNull { it.packageName == selectedManagerPackage }
                         val v = DeviceInfoPanel.evaluateCompatibility(
-                            telemetry, newMethod, activeProf, autoMatched, shizukuActive, shizukuPermitted,
+                            telemetry = telemetry,
+                            newMethod = newMethod,
+                            selectedProfile = activeProf,
+                            autoMatched = autoMatched,
+                            shizukuActive = shizukuActive,
+                            shizukuPermitted = shizukuPermitted,
+                            method = rootMethod,
+                            selectedManager = mgr,
+                            timerCatalog = timerCatalog,
+                            timerSamsungMode = timerSamsungMode,
+                            timerSamsungManagerProblem = timerSamsungManagerProblem,
+                            hasAnyManager = suManagers.isNotEmpty(),
                         )
-                        val report = DeviceInfoPanel.formatDiagnosticsReport(telemetry, v, newMethod, ksuNextMode)
+                        val extra = ArrayList<String>()
+                        if (rootMethod.needsShizuku) {
+                            extra += "Shizuku:     " + when {
+                                shizukuActive && shizukuPermitted -> "binder active · permission granted"
+                                shizukuActive -> "binder active · permission required"
+                                else -> "not running"
+                            }
+                            extra += "Su manager:  " + (mgr?.let { "${it.label} ${it.versionName} (${it.packageName})" } ?: "None selected")
+                            if (rootMethod == ExploitMethod.Timer) {
+                                val effectiveSamsung = timerEffectiveSamsung()
+                                extra += "Timer mode:  " + (if (effectiveSamsung) "Samsung chain" else "Generic shell") +
+                                    " · profile=" + (timerCatalog?.selected()?.name ?: timerCatalog?.automatic()?.name ?: "none")
+                                if (effectiveSamsung) timerSamsungManagerProblem?.let { extra += "Timer mgr:   $it" }
+                                timerInfo?.let { info ->
+                                    extra += "Timer info:  selinux=${info.selinux} · seccomp=${info.seccomp} · ksud=${info.ksud} · ksu=${if (info.ksu) "active" else "not loaded"}"
+                                }
+                            }
+                        }
+                        val report = DeviceInfoPanel.formatDiagnosticsReport(
+                            telemetry, v, newMethod, ksuNextMode,
+                            method = rootMethod, extraLines = extra,
+                        )
                         copyTextToClipboard("uniroot-diagnostics", report, R.string.diagnostics_copied)
                     }
                     override fun onCopyLogs() = copyLogs()
@@ -223,15 +320,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     }
                     override fun onCloseExecutionSheet() { if (sheetDismissible) sheetVisible = false }
 
-                    override fun onRootMethodChanged(newMethod: Boolean) {
-                        this@MainActivity.newMethod = newMethod
-                        getSharedPreferences("uniroot_prefs", MODE_PRIVATE)
-                            .edit().putBoolean("root_method_new", newMethod).apply()
-                        if (newMethod) {
-                            engine.appendLog("[NewMethod] DirtyFrag engine selected (CVE-2026-43284)")
-                            checkKsudUpdates(forceRefresh = false)
-                        }
-                    }
+                    override fun onRootMethodChanged(method: ExploitMethod) = selectRootMethod(method)
 
                     override fun onKsuFlavorChanged(next: Boolean) {
                         ksuNextMode = next
@@ -243,6 +332,153 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             .apply()
                         refreshProfiles()
                         checkKsudUpdates(forceRefresh = false)
+                    }
+
+                    override fun onShizukuPermissionRequest() {
+                        if (!ShizukuShell.binderActive()) {
+                            Toast.makeText(this@MainActivity, R.string.shizuku_not_running_toast, Toast.LENGTH_LONG).show()
+                        } else {
+                            engine.requestShizukuPermission()
+                        }
+                        refreshTelemetryAndRoot()
+                    }
+
+                    override fun onSuManagerSelected(packageName: String) {
+                        selectedManagerPackage = packageName
+                        SuManagers.select(this@MainActivity, packageName)
+                        val label = suManagers.firstOrNull { it.packageName == packageName }?.label ?: packageName
+                        engine.appendLog("[Engine] KernelSU manager selected: $label ($packageName)")
+                        timerSamsungManagerProblem = TimerEngine.samsungManagerProblem(this@MainActivity)
+                    }
+
+                    override fun onDisableModulesChanged(enabled: Boolean) {
+                        disableModules = enabled
+                        SuManagers.setDisableModules(this@MainActivity, enabled)
+                    }
+
+                    override fun onWacomProfileChanged(id: String) {
+                        wacomProfileOverride = id.ifBlank { "auto" }
+                        engine.wacomProfileOverride = wacomProfileOverride
+                        engine.appendLog("[Wacom] Profile override: $wacomProfileOverride")
+                    }
+
+                    override fun onDeployWacom() = launchWacomDeploy()
+
+                    override fun onCleanWacom() {
+                        if (engine.running.value) return
+                        val unavailable = ShizukuShell.unavailableReason()
+                        if (unavailable != null) {
+                            showBlockedExecution(unavailable, requestShizuku = true)
+                            return
+                        }
+                        engine.clearLogs()
+                        sheetVisible = true
+                        sheetDismissible = false
+                        executionStagingOnly = true
+                        newMethodProgress = 5
+                        newMethodStage = "Cleaning Wacom staged files…"
+                        engine.appendLog("[Wacom] Cleaning staged files in ${WacomEngine.WORK}…")
+                        lifecycleScope.launch {
+                            engine.setRunning(true)
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    WacomEngine.clean(this@MainActivity) { line ->
+                                        runOnUiThread { engine.appendLog("[Wacom] $line") }
+                                    }
+                                }
+                                newMethodProgress = if (ok) 100 else 98
+                                newMethodStage = if (ok) "Wacom staged files cleaned" else "Wacom clean failed"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                engine.appendLog("[!] Wacom clean error: ${e.message ?: e.javaClass.simpleName}")
+                                newMethodProgress = 98
+                                newMethodStage = "Wacom clean failed"
+                            } finally {
+                                engine.setRunning(false)
+                                sheetDismissible = true
+                            }
+                        }
+                    }
+
+                    override fun onTimerSamsungModeChanged(enabled: Boolean) {
+                        timerSamsungMode = enabled
+                        engine.timerSamsungMode = enabled
+                        // A pinned profile decides the endgame; drop it if its
+                        // own samsung_mode disagrees with the new switch.
+                        val pin = timerProfileOverride.trim()
+                        if (pin.isNotEmpty() && pin != "auto") {
+                            val pinned = timerCatalog?.profiles?.firstOrNull { it.name == pin }
+                            if (pinned != null && pinned.samsung != enabled) {
+                                timerProfileOverride = ""
+                                engine.timerProfileOverride = ""
+                                engine.appendLog("[Timer] Cleared pinned profile $pin (mode switched to ${if (enabled) "Samsung" else "generic"})")
+                            }
+                        }
+                        refreshTimerCatalog()
+                        refreshTimerInfo()
+                    }
+
+                    override fun onTimerForceProfileChanged(enabled: Boolean) {
+                        timerForceProfile = enabled
+                        engine.timerForceProfile = enabled
+                    }
+
+                    override fun onTimerKeepPermissiveChanged(enabled: Boolean) {
+                        timerKeepPermissive = enabled
+                        engine.timerKeepPermissive = enabled
+                    }
+
+                    override fun onTimerSoftRestartChanged(enabled: Boolean) {
+                        timerSoftRestart = enabled
+                        engine.timerSoftRestart = enabled
+                    }
+
+                    override fun onTimerProfileSelected(name: String) {
+                        timerProfileOverride = name
+                        engine.timerProfileOverride = name
+                        engine.appendLog("[Timer] Profile selection: ${name.ifEmpty { "auto" }}")
+                        refreshTimerCatalog()
+                    }
+
+                    override fun onDeployTimer(forceBinary: Boolean) = launchTimerDeploy(forceBinary)
+
+                    override fun onCleanTimer() {
+                        if (engine.running.value) return
+                        val unavailable = ShizukuShell.unavailableReason()
+                        if (unavailable != null) {
+                            showBlockedExecution(unavailable, requestShizuku = true)
+                            return
+                        }
+                        engine.clearLogs()
+                        sheetVisible = true
+                        sheetDismissible = false
+                        executionStagingOnly = true
+                        newMethodProgress = 5
+                        newMethodStage = "Cleaning timer staged files…"
+                        engine.appendLog("[Timer] Cleaning staged timer files…")
+                        lifecycleScope.launch {
+                            engine.setRunning(true)
+                            try {
+                                val ok = withContext(Dispatchers.IO) {
+                                    TimerEngine.clean { line ->
+                                        runOnUiThread { engine.appendLog("[Timer] $line") }
+                                    }
+                                }
+                                newMethodProgress = if (ok) 100 else 98
+                                newMethodStage = if (ok) "Timer staged files cleaned" else "Timer clean failed"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                engine.appendLog("[!] Timer clean error: ${e.message ?: e.javaClass.simpleName}")
+                                newMethodProgress = 98
+                                newMethodStage = "Timer clean failed"
+                            } finally {
+                                engine.setRunning(false)
+                                sheetDismissible = true
+                                refreshTimerInfo()
+                            }
+                        }
                     }
 
                     override fun onNewMethodBootChanged(enabled: Boolean) {
@@ -591,6 +827,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 state = UniUiState(
                     tab = tab,
                     newMethod = newMethod,
+                    method = rootMethod,
                     ksuNextMode = ksuNextMode,
                     rooted = rooted,
                     running = running,
@@ -606,8 +843,22 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     latestKsuTag = latestKsuTag,
                     autoRootOnBoot = autoRootOnBoot,
                     rmgStatus = rmgStatus,
+                    suManagers = suManagers,
+                    selectedManagerPackage = selectedManagerPackage,
+                    disableModules = disableModules,
+                    wacomProfiles = wacomProfiles,
+                    wacomProfileOverride = wacomProfileOverride,
+                    timerSamsungMode = timerSamsungMode,
+                    timerForceProfile = timerForceProfile,
+                    timerKeepPermissive = timerKeepPermissive,
+                    timerSoftRestart = timerSoftRestart,
+                    timerProfileOverride = timerProfileOverride,
+                    timerCatalog = timerCatalog,
+                    timerInfo = timerInfo,
+                    timerSamsungManagerProblem = timerSamsungManagerProblem,
                     executionSheetVisible = sheetVisible,
                     executionSheetDismissible = sheetDismissible,
+                    executionStagingOnly = executionStagingOnly,
                     logLines = logs,
                     runLogs = runLogs,
                     logViewerFile = logViewerFile,
@@ -684,6 +935,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
             }
             shizukuActive = active
             shizukuPermitted = perm
+            refreshTimerInfo()
         }
     }
 
@@ -697,13 +949,27 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         lifecycleScope.launch {
             try {
                 val snap = DeviceInfoPanel.collectSnapshot(this@MainActivity)
-                val (sActive, sPerm) = withContext(Dispatchers.IO) {
-                    engine.shizukuBinderActive() to engine.shizukuPermissionGranted()
+                val probe = withContext(Dispatchers.IO) {
+                    val active = engine.shizukuBinderActive()
+                    val perm = engine.shizukuPermissionGranted()
+                    val managers = runCatching { SuManagers.installed(this@MainActivity) }.getOrDefault(emptyList())
+                    val saved = SuManagers.savedPackage(this@MainActivity)
+                    val samsungProblem = TimerEngine.samsungManagerProblem(this@MainActivity)
+                    TelemetryProbe(active, perm, managers, saved, samsungProblem)
                 }
                 telemetry = snap
-                shizukuActive = sActive
-                shizukuPermitted = sPerm
+                shizukuActive = probe.active
+                shizukuPermitted = probe.permitted
+                suManagers = probe.managers
+                val installed = probe.managers
+                selectedManagerPackage = when {
+                    probe.saved != null && installed.any { it.packageName == probe.saved } -> probe.saved
+                    selectedManagerPackage != null && installed.any { it.packageName == selectedManagerPackage } -> selectedManagerPackage
+                    else -> installed.firstOrNull()?.packageName
+                }
+                timerSamsungManagerProblem = probe.samsungProblem
                 engine.setRootedLive(snap.rootedLive)
+                refreshTimerInfo()
             } finally {
                 telemetryRefreshing = false
             }
@@ -916,6 +1182,402 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     // Root Execution Pipelines (New Method & Old Method)
     // ------------------------------------------------------------------
 
+    // ------------------------------------------------------------------
+    // Wacom HID / POSIX timer (Shizuku shell methods)
+    // ------------------------------------------------------------------
+
+    private data class TelemetryProbe(
+        val active: Boolean,
+        val permitted: Boolean,
+        val managers: List<SuManager>,
+        val saved: String?,
+        val samsungProblem: String?,
+    )
+
+    private fun selectRootMethod(method: ExploitMethod) {
+        if (engine.running.value) return
+        if (rootMethod == method) return
+        rootMethod = method
+        newMethod = method == ExploitMethod.DirtyFrag
+        engine.exploitMethod = method
+        if (method == ExploitMethod.Wacom || method == ExploitMethod.Timer) {
+            // Boot auto-root and instant-root staging are DirtyFrag/Legacy only.
+            if (newMethodBootEnabled) {
+                newMethodBootEnabled = false
+                getSharedPreferences("uniroot_prefs", MODE_PRIVATE)
+                    .edit().putBoolean("new_method_boot_enabled", false).apply()
+            }
+            if (autoRootOnBoot) {
+                autoRootOnBoot = false
+                engine.autoRootOnBoot = false
+            }
+            syncBootReceiverEnabled()
+        }
+        when (method) {
+            ExploitMethod.DirtyFrag -> {
+                engine.appendLog("[Method] DirtyFrag (CVE-2026-43284) selected")
+                checkKsudUpdates(forceRefresh = false)
+            }
+            ExploitMethod.Legacy -> engine.appendLog("[Method] Legacy profiles selected")
+            ExploitMethod.Wacom -> engine.appendLog("[Method] Wacom HID (CVE-2026-99491) selected — Shizuku UID 2000 required")
+            ExploitMethod.Timer -> {
+                engine.appendLog("[Method] POSIX CPU timer (CVE-2026-98260) selected — Shizuku UID 2000 required")
+                refreshTimerCatalog()
+            }
+        }
+        refreshTimerInfo()
+        refreshTelemetryAndRoot()
+    }
+
+    private fun selectedManager(): SuManager? =
+        suManagers.firstOrNull { it.packageName == selectedManagerPackage } ?: suManagers.firstOrNull()
+
+    /** A pinned profile's own samsung_mode wins over the mode switch. */
+    private fun timerEffectiveSamsung(): Boolean =
+        timerCatalog?.selected()?.samsung ?: timerSamsungMode
+
+    private fun refreshTimerCatalog() {
+        val samsung = timerSamsungMode
+        val pin = timerProfileOverride
+        lifecycleScope.launch {
+            val cat = withContext(Dispatchers.IO) {
+                runCatching { TimerEngine.catalog(this@MainActivity, samsung, pin) }.getOrNull()
+            }
+            if (samsung == timerSamsungMode && pin == timerProfileOverride) {
+                timerCatalog = cat
+                refreshTimerInfo()
+            }
+        }
+    }
+
+    private fun refreshTimerInfo() {
+        val gen = ++timerInfoGen
+        if (rootMethod != ExploitMethod.Timer || ShizukuShell.unavailableReason() != null) {
+            timerInfo = null
+            return
+        }
+        val samsung = timerEffectiveSamsung()
+        lifecycleScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                runCatching { TimerEngine.info(samsung) }.getOrNull()
+            }
+            if (gen == timerInfoGen && rootMethod == ExploitMethod.Timer) timerInfo = info
+        }
+    }
+
+    private fun showBlockedExecution(message: String, requestShizuku: Boolean = false) {
+        engine.clearLogs()
+        sheetVisible = true
+        sheetDismissible = true
+        executionStagingOnly = false
+        newMethodProgress = 0
+        newMethodStage = "Blocked"
+        engine.appendLog("[!] $message")
+        if (requestShizuku && ShizukuShell.binderActive() && !ShizukuShell.permissionGranted()) {
+            engine.appendLog("[!] Requesting Shizuku permission…")
+            engine.requestShizukuPermission()
+        }
+    }
+
+    private fun launchWacomDeploy() {
+        if (engine.running.value) return
+        val unavailable = ShizukuShell.unavailableReason()
+        if (unavailable != null) {
+            showBlockedExecution(unavailable, requestShizuku = true)
+            return
+        }
+        engine.clearLogs()
+        sheetVisible = true
+        sheetDismissible = false
+        executionStagingOnly = true
+        newMethodProgress = 5
+        newMethodStage = "Staging Wacom payload…"
+        engine.appendLog("[Wacom] Preparing payload in ${WacomEngine.WORK}…")
+        lifecycleScope.launch {
+            engine.setRunning(true)
+            var ok = false
+            try {
+                ok = withContext(Dispatchers.IO) {
+                    WacomEngine.deploy(this@MainActivity) { line ->
+                        engine.appendLog(line.trimEnd())
+                    }
+                }
+                newMethodProgress = if (ok) 100 else 98
+                newMethodStage = if (ok) "Wacom payload staged" else "Wacom staging failed"
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ok) "Wacom payload staged" else "Wacom staging failed — see log",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (e: Exception) {
+                engine.appendLog("[!] Wacom staging error: ${e.message ?: e.javaClass.simpleName}")
+                newMethodProgress = 98
+                newMethodStage = "Wacom staging failed"
+            } finally {
+                engine.setRunning(false)
+                sheetDismissible = true
+            }
+        }
+    }
+
+    private fun launchWacom() {
+        if (engine.running.value) return
+        val unavailable = ShizukuShell.unavailableReason()
+        if (unavailable != null) {
+            showBlockedExecution(unavailable, requestShizuku = true)
+            return
+        }
+        val manager = selectedManager()
+        if (manager == null) {
+            showBlockedExecution("No KernelSU manager selected. Install KernelSU / KernelSU-Next / SukiSU and pick it on the Home tab.")
+            return
+        }
+        engine.clearLogs()
+        val label = "Wacom HID · ${manager.label}"
+        engine.beginRunLog(label)
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        sheetVisible = true
+        sheetDismissible = false
+        executionStagingOnly = false
+        newMethodProgress = 5
+        newMethodStage = "Deploying Wacom payload…"
+        engine.appendLog(
+            "[Wacom] Wacom HID engine (CVE-2026-99491) — manager ${manager.label} (${manager.packageName}) · " +
+                "profile=${wacomProfileOverride} · disable_modules=$disableModules",
+        )
+        lifecycleScope.launch {
+            engine.setRunning(true)
+            var status = "Failed"
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    WacomEngine.run(
+                        context = this@MainActivity,
+                        manager = manager,
+                        profileOverride = wacomProfileOverride,
+                        disableModules = disableModules,
+                        onLog = { line -> engine.appendLog(line.trimEnd()) },
+                        onProgress = { pct, stage ->
+                            runOnUiThread {
+                                newMethodProgress = pct.coerceIn(0, 100)
+                                if (stage.isNotEmpty()) newMethodStage = stage
+                            }
+                        },
+                    )
+                }
+                engine.appendLog("[Wacom] Finished: outcome=${result.outcome} rc=${result.rc} — ${result.message}")
+                when (result.outcome) {
+                    WacomOutcome.ROOTED -> {
+                        newMethodProgress = 100
+                        newMethodStage = "Phone rooted ✓"
+                        status = "Success"
+                        engine.markRooted("Wacom", null)
+                        Toast.makeText(this@MainActivity, R.string.phone_rooted_toast, Toast.LENGTH_LONG).show()
+                        refreshTelemetryAndRoot()
+                    }
+                    WacomOutcome.PARKED -> {
+                        newMethodProgress = 99
+                        newMethodStage = "Exploit parked — reboot required before next run"
+                        status = "Parked"
+                        Toast.makeText(
+                            this@MainActivity,
+                            result.message.ifBlank { "Exploit parked — reboot required before next run" },
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        refreshTelemetryAndRoot()
+                    }
+                    WacomOutcome.FAILED -> {
+                        newMethodProgress = 98
+                        newMethodStage = "Wacom exploit failed"
+                        status = "Failed"
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Wacom exploit failed" + if (result.message.isNotBlank()) ": ${result.message}" else "",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        refreshTelemetryAndRoot()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = "Crash"
+                engine.appendLog("[!] Wacom unexpected error: ${e.javaClass.simpleName}: ${e.message}")
+                newMethodProgress = 98
+                newMethodStage = "Wacom exploit failed"
+                Toast.makeText(this@MainActivity, "Wacom exploit failed", Toast.LENGTH_LONG).show()
+            } finally {
+                engine.setRunning(false)
+                sheetDismissible = true
+                runCatching { engine.endRunLog(status, label, android.os.SystemClock.elapsedRealtime() - t0) }
+                runLogs = engine.listRunLogs()
+            }
+        }
+    }
+
+    private fun launchTimerDeploy(forceBinary: Boolean) {
+        if (engine.running.value) return
+        val unavailable = ShizukuShell.unavailableReason()
+        if (unavailable != null) {
+            showBlockedExecution(unavailable, requestShizuku = true)
+            return
+        }
+        val samsung = timerEffectiveSamsung()
+        engine.clearLogs()
+        sheetVisible = true
+        sheetDismissible = false
+        executionStagingOnly = true
+        newMethodProgress = 2
+        newMethodStage = "Staging timer exploit…"
+        engine.appendLog(
+            "[Timer] Preparing POSIX timer (CVE-2026-98260) — " +
+                (if (samsung) "Samsung chain" else "generic shell") +
+                (if (forceBinary) " · force reinstall binary" else ""),
+        )
+        lifecycleScope.launch {
+            engine.setRunning(true)
+            var ok = false
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    TimerEngine.deploy(
+                        context = this@MainActivity,
+                        samsungMode = samsung,
+                        forceBinary = forceBinary,
+                        onLog = { line -> engine.appendLog(line.trimEnd()) },
+                        onProgress = { pct, stage ->
+                            runOnUiThread {
+                                newMethodProgress = pct.coerceIn(0, 100)
+                                if (stage.isNotEmpty()) newMethodStage = stage
+                            }
+                        },
+                    )
+                }
+                ok = result.ok
+                newMethodProgress = if (result.ok) 100 else 98
+                newMethodStage = if (result.ok) "Timer staged: ${result.message}" else "Timer staging failed"
+                Toast.makeText(
+                    this@MainActivity,
+                    if (result.ok) "Timer staged (${result.confCount} profiles)" else "Timer staging failed — see log",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                engine.appendLog("[!] Timer staging error: ${e.message ?: e.javaClass.simpleName}")
+                newMethodProgress = 98
+                newMethodStage = "Timer staging failed"
+            } finally {
+                engine.setRunning(false)
+                sheetDismissible = true
+                if (ok) refreshTimerInfo()
+            }
+        }
+    }
+
+    private fun launchTimer() {
+        if (engine.running.value) return
+        val unavailable = ShizukuShell.unavailableReason()
+        if (unavailable != null) {
+            showBlockedExecution(unavailable, requestShizuku = true)
+            return
+        }
+        val samsung = timerEffectiveSamsung()
+        if (samsung) {
+            val problem = TimerEngine.samsungManagerProblem(this)
+            timerSamsungManagerProblem = problem
+            if (problem != null) {
+                showBlockedExecution(problem)
+                return
+            }
+        }
+        engine.clearLogs()
+        val label = "POSIX Timer (${if (samsung) "Samsung" else "generic"})"
+        engine.beginRunLog(label)
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        sheetVisible = true
+        sheetDismissible = false
+        executionStagingOnly = false
+        newMethodProgress = 2
+        newMethodStage = if (samsung) "Starting Samsung timer chain…" else "Starting timer exploit…"
+        engine.appendLog(
+            "[Timer] POSIX CPU timer (CVE-2026-98260) — " +
+                (if (samsung) "Samsung chain" else "generic shell") +
+                " · profile=${timerProfileOverride.ifBlank { "auto" }}" +
+                (if (timerForceProfile) " · force" else "") +
+                (if (timerKeepPermissive) " · keep-permissive" else "") +
+                (if (timerSoftRestart) " · soft-restart" else ""),
+        )
+        lifecycleScope.launch {
+            engine.setRunning(true)
+            var status = "Failed"
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    TimerEngine.run(
+                        context = this@MainActivity,
+                        samsungMode = samsung,
+                        profileOverride = timerProfileOverride,
+                        forceProfile = timerForceProfile,
+                        keepPermissive = timerKeepPermissive,
+                        softRestart = timerSoftRestart,
+                        onLog = { line -> engine.appendLog(line.trimEnd()) },
+                        onProgress = { pct, stage ->
+                            runOnUiThread {
+                                newMethodProgress = pct.coerceIn(0, 100)
+                                if (stage.isNotEmpty()) newMethodStage = stage
+                            }
+                        },
+                    )
+                }
+                engine.appendLog("[Timer] Finished: outcome=${result.outcome} rc=${result.rc} — ${result.message}")
+                when (result.outcome) {
+                    TimerOutcome.ROOTED -> {
+                        newMethodProgress = 100
+                        newMethodStage = "Phone rooted ✓"
+                        status = "Success"
+                        engine.markRooted("Timer", null)
+                        Toast.makeText(this@MainActivity, R.string.phone_rooted_toast, Toast.LENGTH_LONG).show()
+                        refreshTelemetryAndRoot()
+                        refreshTimerInfo()
+                    }
+                    TimerOutcome.PARKED -> {
+                        newMethodProgress = 99
+                        newMethodStage = "Exploit parked — reboot required before next run"
+                        status = "Parked"
+                        Toast.makeText(
+                            this@MainActivity,
+                            result.message.ifBlank { "Exploit parked — reboot required before next run" },
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        refreshTelemetryAndRoot()
+                    }
+                    TimerOutcome.FAILED -> {
+                        newMethodProgress = 98
+                        newMethodStage = "Timer exploit failed"
+                        status = "Failed"
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Timer exploit failed" + if (result.message.isNotBlank()) ": ${result.message}" else "",
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        refreshTelemetryAndRoot()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = "Crash"
+                engine.appendLog("[!] Timer unexpected error: ${e.javaClass.simpleName}: ${e.message}")
+                newMethodProgress = 98
+                newMethodStage = "Timer exploit failed"
+                Toast.makeText(this@MainActivity, "Timer exploit failed", Toast.LENGTH_LONG).show()
+            } finally {
+                engine.setRunning(false)
+                sheetDismissible = true
+                runCatching { engine.endRunLog(status, label, android.os.SystemClock.elapsedRealtime() - t0) }
+                runLogs = engine.listRunLogs()
+            }
+        }
+    }
+
     private fun launchNewMethod() {
         engine.clearLogs()
         val flavorLabel = if (ksuNextMode) "KernelSU Next" else "KernelSU"
@@ -924,6 +1586,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         val t0 = android.os.SystemClock.elapsedRealtime()
         sheetVisible = true
         sheetDismissible = false
+        executionStagingOnly = false
         newMethodProgress = 5
         newMethodStage = "Loading DF engine…"
         engine.appendLog("[NewMethod] DirtyFrag engine (CVE-2026-43284) — $flavorLabel")
@@ -1044,6 +1707,9 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 engine.clearLogs()
                 sheetVisible = true
                 sheetDismissible = true
+                executionStagingOnly = false
+                newMethodProgress = 0
+                newMethodStage = "Blocked"
                 engine.appendLog("[!] Shizuku binder is NOT active.")
                 engine.appendLog("[!] Start Shizuku (wireless debugging) first, then run again.")
                 return
@@ -1062,6 +1728,9 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         engine.clearLogs()
         sheetVisible = true
         sheetDismissible = false
+        executionStagingOnly = false
+        newMethodProgress = 0
+        newMethodStage = ""
         if (autoMatched) engine.appendLog("[Mode] Profile auto-detected for this device")
         engine.appendLog("[Mode] " + (if (shizukuEnabled || wantShizuku) "Shizuku (shell UID 2000)" else "Local (app context)"))
 
@@ -1123,6 +1792,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun checkInstantRootLanding() {
+        if (rootMethod.needsShizuku) return
         val stage = engine.instantRootSetupStage
         if (stage != RootEngine.INSTANT_STAGE_INJECTED && stage != RootEngine.INSTANT_STAGE_QUIET) return
         val installed = InstantRoot(this).isHelperInstalled()
@@ -1140,6 +1810,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun maybeWakeHelper() {
+        if (rootMethod.needsShizuku) return
         if (!engine.instantRootEnabled || !instantRootInstalled) return
         val prefs = getSharedPreferences("uniroot_prefs", MODE_PRIVATE)
         if (prefs.getBoolean("helper_woken", false)) return
@@ -1173,6 +1844,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun enableInstantRoot() {
+        if (rootMethod.needsShizuku) {
+            Toast.makeText(this, R.string.instant_root_unsupported_method, Toast.LENGTH_LONG).show()
+            return
+        }
         val instant = InstantRoot(this) { line -> engine.appendLog(line) }
         if (Build.VERSION.SDK_INT >= 33) {
             runCatching { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 102) }
@@ -1214,30 +1889,34 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
             delay(1_000)
             if (instant.isHelperInstalled()) {
                 withContext(Dispatchers.IO) { instant.setHelperEnabled(true) }
-                if (newMethod) {
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            df.root.DFBridge.stageKsud(
-                                this@MainActivity, ksuNextMode, newMethodSoftReboot,
-                                object : df.root.IReporter { override fun report(msg: String?) {} },
-                                null,
-                            )
-                            val rootFile = df.root.DFBridge.stagedBinaryFile(this@MainActivity, ksuNextMode)
-                            if (rootFile.isFile) {
-                                instant.stageProfileKsud(
-                                    rootFile.absolutePath,
-                                    if (ksuNextMode) "kernelsu_next" else "kernelsu",
+                when (rootMethod) {
+                    ExploitMethod.DirtyFrag -> {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                df.root.DFBridge.stageKsud(
+                                    this@MainActivity, ksuNextMode, newMethodSoftReboot,
+                                    object : df.root.IReporter { override fun report(msg: String?) {} },
+                                    null,
                                 )
+                                val rootFile = df.root.DFBridge.stagedBinaryFile(this@MainActivity, ksuNextMode)
+                                if (rootFile.isFile) {
+                                    instant.stageProfileKsud(
+                                        rootFile.absolutePath,
+                                        if (ksuNextMode) "kernelsu_next" else "kernelsu",
+                                    )
+                                }
                             }
                         }
                     }
-                } else {
-                    val usedProfile = engine.profileByName(selectedProfileName)
-                    if (usedProfile != null && usedProfile.pathKsud.isNotBlank()) {
-                        withContext(Dispatchers.IO) {
-                            instant.stageProfileKsud(usedProfile.pathKsud, usedProfile.flavor)
+                    ExploitMethod.Legacy -> {
+                        val usedProfile = engine.profileByName(selectedProfileName)
+                        if (usedProfile != null && usedProfile.pathKsud.isNotBlank()) {
+                            withContext(Dispatchers.IO) {
+                                instant.stageProfileKsud(usedProfile.pathKsud, usedProfile.flavor)
+                            }
                         }
                     }
+                    else -> instant.record("[InstantRoot] ${rootMethod.storageKey} does not support instant-root staging")
                 }
                 engine.instantRootEnabled = true
                 engine.instantRootPrompted = true
@@ -1253,6 +1932,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun continueInstantRootSetup() {
+        if (rootMethod.needsShizuku) {
+            Toast.makeText(this, R.string.instant_root_unsupported_method, Toast.LENGTH_LONG).show()
+            return
+        }
         val instant = pendingInstant ?: InstantRoot(this) { line -> engine.appendLog(line) }
         pendingInstant = null
         lifecycleScope.launch {
@@ -1262,35 +1945,39 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 instant.record(getString(R.string.instant_root_setup_failed))
                 return@launch
             }
-            if (newMethod) {
-                val staged = withContext(Dispatchers.IO) {
-                    runCatching {
-                        df.root.DFBridge.stageKsud(
-                            this@MainActivity, ksuNextMode, newMethodSoftReboot,
-                            object : df.root.IReporter { override fun report(msg: String?) {} },
-                            null,
-                        )
-                    }
-                    val rootFile = df.root.DFBridge.stagedBinaryFile(this@MainActivity, ksuNextMode)
-                    if (rootFile.isFile) instant.stageProfileKsud(rootFile.absolutePath, if (ksuNextMode) "kernelsu_next" else "kernelsu")
-                    else false
-                }
-                instant.record(
-                    if (staged) "[InstantRoot] new method ksud staged to /data/system/dfreroot-ksud"
-                    else "[InstantRoot] new method ksud staging failed — helper will use its bundled fallback",
-                )
-            } else {
-                val usedProfile = engine.profileByName(selectedProfileName)
-                val ksudSrc = usedProfile?.pathKsud
-                if (usedProfile != null && !ksudSrc.isNullOrBlank()) {
+            when (rootMethod) {
+                ExploitMethod.DirtyFrag -> {
                     val staged = withContext(Dispatchers.IO) {
-                        instant.stageProfileKsud(ksudSrc, usedProfile.flavor)
+                        runCatching {
+                            df.root.DFBridge.stageKsud(
+                                this@MainActivity, ksuNextMode, newMethodSoftReboot,
+                                object : df.root.IReporter { override fun report(msg: String?) {} },
+                                null,
+                            )
+                        }
+                        val rootFile = df.root.DFBridge.stagedBinaryFile(this@MainActivity, ksuNextMode)
+                        if (rootFile.isFile) instant.stageProfileKsud(rootFile.absolutePath, if (ksuNextMode) "kernelsu_next" else "kernelsu")
+                        else false
                     }
                     instant.record(
-                        if (staged) "[InstantRoot] profile ksud staged to /data/system/dfreroot-ksud ($ksudSrc)"
-                        else "[InstantRoot] profile ksud staging failed — helper will use its bundled fallback",
+                        if (staged) "[InstantRoot] new method ksud staged to /data/system/dfreroot-ksud"
+                        else "[InstantRoot] new method ksud staging failed — helper will use its bundled fallback",
                     )
                 }
+                ExploitMethod.Legacy -> {
+                    val usedProfile = engine.profileByName(selectedProfileName)
+                    val ksudSrc = usedProfile?.pathKsud
+                    if (usedProfile != null && !ksudSrc.isNullOrBlank()) {
+                        val staged = withContext(Dispatchers.IO) {
+                            instant.stageProfileKsud(ksudSrc, usedProfile.flavor)
+                        }
+                        instant.record(
+                            if (staged) "[InstantRoot] profile ksud staged to /data/system/dfreroot-ksud ($ksudSrc)"
+                            else "[InstantRoot] profile ksud staging failed — helper will use its bundled fallback",
+                        )
+                    }
+                }
+                else -> instant.record("[InstantRoot] ${rootMethod.storageKey} does not support instant-root staging")
             }
             engine.instantRootSetupStage = RootEngine.INSTANT_STAGE_INJECTED
             engine.instantRootEnabled = true
@@ -1384,6 +2071,10 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun applyInstantRootEnabled(enabled: Boolean) {
+        if (enabled && rootMethod.needsShizuku) {
+            Toast.makeText(this, R.string.instant_root_unsupported_method, Toast.LENGTH_LONG).show()
+            return
+        }
         if (enabled && engine.autoRootOnBoot) {
             engine.autoRootOnBoot = false
             autoRootOnBoot = false

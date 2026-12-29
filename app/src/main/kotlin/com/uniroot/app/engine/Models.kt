@@ -1,5 +1,20 @@
 package com.uniroot.app.engine
 
+/** Root exploit backend selectable on the home screen. */
+enum class ExploitMethod(val storageKey: String) {
+    DirtyFrag("dirtyfrag"),
+    Legacy("legacy"),
+    Wacom("wacom"),
+    Timer("timer");
+
+    val needsShizuku: Boolean get() = this == Wacom || this == Timer
+
+    companion object {
+        fun fromStorage(value: String?): ExploitMethod? =
+            entries.firstOrNull { it.storageKey == value }
+    }
+}
+
 data class DeviceProfile(
     val name: String, val kaslrOffset: String, val pathSo: String, val pathKo: String, val pathKsud: String,
     val deviceType: String, val pathCveNormal: String?, val pathCveRoot: String?,

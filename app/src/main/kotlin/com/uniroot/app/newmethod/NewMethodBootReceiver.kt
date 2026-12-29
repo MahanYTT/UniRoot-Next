@@ -26,6 +26,22 @@ class NewMethodBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        // Wacom HID / POSIX timer are manual-only methods and must never be
+        // counted as DirtyFrag for boot auto-root or instant-root staging.
+        val prefs = context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+        val storedMethod = prefs.getString("exploit_method", null)
+            ?.takeIf { it in setOf("dirtyfrag", "legacy", "wacom", "timer") }
+            ?: if (prefs.getBoolean("root_method_new", true)) "dirtyfrag" else "legacy"
+        val instantActive = prefs.getBoolean("instant_root_enabled", false) ||
+            !prefs.getString("instant_root_setup_stage", "").isNullOrEmpty()
+        if (storedMethod == "wacom" || storedMethod == "timer") {
+            Log.i(DfBootRunner.TAG, "boot receiver: $storedMethod selected — boot root disabled")
+            return
+        }
+        if (storedMethod == "legacy" && !instantActive) {
+            Log.i(DfBootRunner.TAG, "boot receiver: legacy selected without instant root — skipping DirtyFrag boot")
+            return
+        }
         if (alreadySucceededThisBoot(context) || java.io.File("/dev/df").exists()) {
             Log.i(DfBootRunner.TAG, "boot receiver: already rooted this boot — skipping")
             return

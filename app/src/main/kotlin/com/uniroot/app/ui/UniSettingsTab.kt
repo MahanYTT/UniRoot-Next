@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.uniroot.app.BuildConfig
 import com.uniroot.app.R
 import com.uniroot.app.engine.AppUpdateUiState
+import com.uniroot.app.engine.ExploitMethod
 import com.uniroot.app.newmethod.KsudUpdateCheckState
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -224,7 +225,8 @@ internal fun UniSettingsTab(
                 }
             }
 
-            // 2. NEW METHOD & KSUD BINARIES
+            // 2. NEW METHOD & KSUD BINARIES (DirtyFrag only)
+            if (state.method == ExploitMethod.DirtyFrag) {
             item(key = "sec_new_title") { SmallTitle(text = "NEW METHOD & KSUD BINARIES") }
             item(key = "sec_new") {
                 val dynNext = state.ksudNextProfiles.filter { it.dynamic }
@@ -344,8 +346,10 @@ internal fun UniSettingsTab(
                     }
                 }
             }
+            }
 
             // 3. LEGACY EXPLOIT & PROFILES (index 4 for scroll anchor)
+            if (state.method != ExploitMethod.Wacom && state.method != ExploitMethod.Timer) {
             item(key = "sec_legacy_title") { SmallTitle(text = "LEGACY EXPLOIT & PROFILES") }
             item(key = "sec_legacy_profiles") {
                 Card(
@@ -480,13 +484,15 @@ internal fun UniSettingsTab(
                     insideMargin = PaddingValues(0.dp),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        SwitchPreference(
-                            checked = state.autoRootOnBoot,
-                            onCheckedChange = actions::onAutoRootChanged,
-                            title = stringResource(R.string.auto_root_on_boot),
-                            summary = stringResource(R.string.auto_root_on_boot_summary),
-                        )
-                        HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+                        if (state.method == ExploitMethod.Legacy) {
+                            SwitchPreference(
+                                checked = state.autoRootOnBoot,
+                                onCheckedChange = actions::onAutoRootChanged,
+                                title = stringResource(R.string.auto_root_on_boot),
+                                summary = stringResource(R.string.auto_root_on_boot_summary),
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+                        }
                         SwitchPreference(
                             checked = state.instantRootEnabled,
                             onCheckedChange = actions::onInstantRootEnabledChanged,
@@ -544,6 +550,7 @@ internal fun UniSettingsTab(
                         }
                     }
                 }
+            }
             }
 
             // 4. DIAGNOSTICS & TOOLS

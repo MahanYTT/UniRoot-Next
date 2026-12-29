@@ -75,6 +75,53 @@ class RootEngine(private val context: Context) {
 
     fun setAutoRootBootCount(count: Int) = prefs.edit().putInt("auto_root_boot_count", count).apply()
 
+    // ---- Exploit backend selection (4-way, migrated from root_method_new) ----
+
+    var exploitMethod: ExploitMethod
+        get() {
+            val stored = prefs.getString("exploit_method", null)
+            ExploitMethod.fromStorage(stored)?.let { return it }
+            return if (prefs.getBoolean("root_method_new", true)) ExploitMethod.DirtyFrag else ExploitMethod.Legacy
+        }
+        set(value) {
+            prefs.edit()
+                .putString("exploit_method", value.storageKey)
+                .putBoolean("root_method_new", value == ExploitMethod.DirtyFrag)
+                .apply()
+        }
+
+    /** Wacom HID (CVE-2026-99491): "auto" or a profile id from assets/wacom/99491-profiles. */
+    var wacomProfileOverride: String
+        get() = prefs.getString("wacom_profile_override", "auto") ?: "auto"
+        set(value) = prefs.edit().putString("wacom_profile_override", value.ifBlank { "auto" }).apply()
+
+    // ---- POSIX CPU timer (CVE-2026-98260) settings ----
+
+    val isSamsungHardware: Boolean
+        get() = "samsung".equals(Build.MANUFACTURER, ignoreCase = true) ||
+            "samsung".equals(Build.BRAND, ignoreCase = true)
+
+    var timerSamsungMode: Boolean
+        get() = prefs.getBoolean("timer_samsung_mode", isSamsungHardware)
+        set(value) = prefs.edit().putBoolean("timer_samsung_mode", value).apply()
+
+    var timerForceProfile: Boolean
+        get() = prefs.getBoolean("timer_force_profile", false)
+        set(value) = prefs.edit().putBoolean("timer_force_profile", value).apply()
+
+    var timerKeepPermissive: Boolean
+        get() = prefs.getBoolean("timer_keep_permissive", false)
+        set(value) = prefs.edit().putBoolean("timer_keep_permissive", value).apply()
+
+    var timerSoftRestart: Boolean
+        get() = prefs.getBoolean("timer_soft_restart", false)
+        set(value) = prefs.edit().putBoolean("timer_soft_restart", value).apply()
+
+    /** "" (or "auto") = automatic profile selection, else conf path relative to timer-conf. */
+    var timerProfileOverride: String
+        get() = prefs.getString("timer_profile_override", "") ?: ""
+        set(value) = prefs.edit().putString("timer_profile_override", value).apply()
+
     /** Home-page switch: "kernelsu_next" (default) or "kernelsu". */
     var ksuFlavor: String
         get() = prefs.getString("ksu_flavor", "kernelsu_next") ?: "kernelsu_next"

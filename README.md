@@ -199,6 +199,13 @@ For technical details on Samsung KDP/RKP/DEFEX patching for `ksud`, see [KSU_PAT
 Licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 MahanYTT`).
 You are free to use, modify, fork, and redistribute this project, provided that visible credit and the original copyright notice attributing **[MahanYTT](https://github.com/MahanYTT)** ([MahanYTT/UniRoot-Next](https://github.com/MahanYTT/UniRoot-Next)) are preserved in all copies or substantial portions of the software.
 
+Third-party exploit backends bundled in UniRoot Next:
+- **1Root-S26** Wacom HID payload (`CVE-2026-99491`) — MIT License, Copyright (c) 2026 woshigenm.
+- **Chillet's Laboratory** POSIX CPU timer payload and kernel profiles (`CVE-2026-98260`) — MIT License, Copyright (c) 2026 kpgc10kai.
+- **diabl0w/KernelSU** Samsung `ksud` helper — see upstream license (KernelSU components are GPL-3.0).
+
+Full notice texts are included at `app/src/main/assets/wacom/NOTICE.txt` and `app/src/main/assets/timer/NOTICE.txt`. RebirthRoot-derived assets are not bundled in this release.
+
 ---
 
 ## Credits & Acknowledgments
@@ -207,6 +214,9 @@ You are free to use, modify, fork, and redistribute this project, provided that 
 - **[henryliu443](https://github.com/henryliu443)** — `libexpnext.so` fixes, safe KernelSU-Next soft reboot, and Android 15+ boot auto-root hardening
 - **[kuuky](https://github.com/kuuky29/UniRoot)** — Original UniRoot
 - **[diabl0w](https://github.com/diabl0w/DFRoot)** — DirtyFrag engine
+- **[woshigenm](https://github.com/woshigenm)** — 1Root-S26 Wacom HID engine (`CVE-2026-99491`, MIT License)
+- **[kpgc10kai](https://github.com/kpgc10kai)** — Chillet's Laboratory POSIX CPU timer engine (`CVE-2026-98260`, MIT License)
+- **[diabl0w](https://github.com/diabl0w/KernelSU)** — Samsung-chain KernelSU `ksud`
 - **[snothin](https://github.com/snothin/GhostSam)** — Samsung KDP/DEFEX modules & `ksud` patching
 - **[polygraphene](https://github.com/polygraphene)** — DFRoot / DFReroot research
 - **[KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next)** & **[KernelSU](https://github.com/tiann/KernelSU)**

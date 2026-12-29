@@ -43,6 +43,13 @@ class AutoRootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         // Featherweight: only raw prefs here — heavy init happens in the service IO scope.
         val prefs = context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+        // Wacom HID / POSIX timer are manual-only: never run boot auto-root or
+        // instant-root staging for them. Older installs may not have
+        // `exploit_method` yet; fall back to the legacy `root_method_new` flag.
+        val storedMethod = prefs.getString("exploit_method", null)
+            ?.takeIf { it in setOf("dirtyfrag", "legacy", "wacom", "timer") }
+            ?: if (prefs.getBoolean("root_method_new", true)) "dirtyfrag" else "legacy"
+        if (storedMethod == "wacom" || storedMethod == "timer") return
         // Instant root: the DFReroot helper re-roots the phone on its own at
         // boot. UniRoot only steps in ONCE, right after the setup soft reboot,
         // to install the system-UID helper (su is still alive then).
@@ -51,6 +58,9 @@ class AutoRootReceiver : BroadcastReceiver() {
             runCatching { context.startForegroundService(Intent(context, AutoRootService::class.java)) }
             return
         }
+        // Legacy auto-root is only for the Legacy profiles path; DirtyFrag has
+        // its own boot receiver (NewMethodBootReceiver).
+        if (storedMethod != "legacy") return
         // Instant root boot re-root now runs through THE shared V3 engine
         // (NewMethodBootReceiver, enabled from the instant root toggle — see
         // MainActivity.syncBootReceiverEnabled). Nothing to do here; auto-root

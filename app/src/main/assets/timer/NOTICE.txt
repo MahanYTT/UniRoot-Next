@@ -1,0 +1,36 @@
+UniRoot Next — POSIX CPU timer backend notices
+================================================
+
+The bundled POSIX CPU timer (CVE-2026-98260) payload files in this directory
+(timer, conf/*, conf/samsung/*, conf/dirty/*) are redistributed from
+Chillet's Laboratory (CVE-2026-98260 timer exploit / profiles).
+
+Upstream project: Chillet's Laboratory
+Upstream license: MIT License
+Copyright (c) 2026 kpgc10kai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Samsung helper:
+- samsung/libksud.so is the KernelSU ksud binary for the Samsung chain from
+  diabl0w/KernelSU (see upstream license; KernelSU components are GPL-3.0).
+- The Samsung chain requires the diabl0w/KernelSU manager (package
+  me.weishu.kernelsu, version samsung-v*).
+
+UniRoot Next itself is licensed under the MIT License (see repository LICENSE).

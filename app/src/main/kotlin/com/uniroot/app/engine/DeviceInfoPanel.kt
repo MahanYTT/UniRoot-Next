@@ -409,7 +409,13 @@ object DeviceInfoPanel {
         }
     }
 
-    /** Evaluates compatibility for the active method + device telemetry. */
+    /**
+     * Evaluates compatibility for the active method + device telemetry.
+     *
+     * [method] defaults to DirtyFrag/Legacy derived from [newMethod] so older
+     * call sites keep working. Wacom/Timer additionally use the Shizuku shell
+     * state, selected manager and timer profile catalog.
+     */
     fun evaluateCompatibility(
         telemetry: DeviceTelemetry,
         newMethod: Boolean,
@@ -417,6 +423,12 @@ object DeviceInfoPanel {
         autoMatched: Boolean,
         shizukuActive: Boolean,
         shizukuPermitted: Boolean,
+        method: ExploitMethod = if (newMethod) ExploitMethod.DirtyFrag else ExploitMethod.Legacy,
+        selectedManager: SuManager? = null,
+        timerCatalog: TimerCatalog? = null,
+        timerSamsungMode: Boolean = false,
+        timerSamsungManagerProblem: String? = null,
+        hasAnyManager: Boolean = telemetry.installedManagers.isNotEmpty() || selectedManager != null,
     ): CompatibilityVerdict {
         if (!telemetry.loaded) {
             return CompatibilityVerdict(
@@ -426,7 +438,20 @@ object DeviceInfoPanel {
                 reason = "Reading kernel KMI, architecture, and root environment…",
             )
         }
-        if (newMethod) {
+        if (method == ExploitMethod.Wacom || method == ExploitMethod.Timer) {
+            return evaluateShizukuMethod(
+                telemetry = telemetry,
+                method = method,
+                shizukuActive = shizukuActive,
+                shizukuPermitted = shizukuPermitted,
+                selectedManager = selectedManager,
+                timerCatalog = timerCatalog,
+                timerSamsungMode = timerSamsungMode,
+                timerSamsungManagerProblem = timerSamsungManagerProblem,
+                hasAnyManager = hasAnyManager,
+            )
+        }
+        if (method == ExploitMethod.DirtyFrag) {
             if (!telemetry.is64Bit) {
                 return CompatibilityVerdict(
                     level = CompatibilityLevel.UNSUPPORTED,
@@ -520,6 +545,118 @@ object DeviceInfoPanel {
                 )
             }
         }
+    }
+
+    private fun evaluateShizukuMethod(
+        telemetry: DeviceTelemetry,
+        method: ExploitMethod,
+        shizukuActive: Boolean,
+        shizukuPermitted: Boolean,
+        selectedManager: SuManager?,
+        timerCatalog: TimerCatalog?,
+        timerSamsungMode: Boolean,
+        timerSamsungManagerProblem: String?,
+        hasAnyManager: Boolean,
+    ): CompatibilityVerdict {
+        val label = if (method == ExploitMethod.Wacom) "Wacom HID (CVE-2026-99491)" else "POSIX Timer (CVE-2026-98260)"
+        if (!telemetry.is64Bit || !telemetry.abi.startsWith("arm64")) {
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = if (!telemetry.is64Bit) "32-bit" else "Unsupported ABI",
+                headline = "Unsupported Architecture",
+                reason = "$label requires a 64-bit arm64-v8a Android device (this device reports ${telemetry.abi}).",
+            )
+        }
+        if (!shizukuActive) {
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = "Shizuku Required",
+                headline = "Shizuku Required",
+                reason = "$label runs through the Shizuku shell (UID 2000). Start Shizuku (Wireless Debugging) first.",
+            )
+        }
+        if (!shizukuPermitted) {
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = "Shizuku Required",
+                headline = "Shizuku Permission Required",
+                reason = "$label runs through the Shizuku shell (UID 2000). Grant Shizuku permission to UniRoot Next.",
+            )
+        }
+        if (method == ExploitMethod.Wacom) {
+            if (selectedManager == null) {
+                return CompatibilityVerdict(
+                    level = CompatibilityLevel.UNSUPPORTED,
+                    badge = "Manager Required",
+                    headline = "Select KernelSU Manager",
+                    reason = "Wacom HID needs an installed KernelSU-family manager to supply its late-load module.",
+                )
+            }
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.COMPATIBLE,
+                badge = "Wacom · CVE-2026-99491",
+                headline = "Ready to Root",
+                reason = "Shizuku UID 2000 ready · manager ${selectedManager.label} ${selectedManager.versionName}".trim() +
+                    " · Wacom HID payload stages to /data/local/tmp/cve98260.",
+            )
+        }
+
+        // A pinned profile's own samsung_mode wins over the mode switch, exactly
+        // like TimerEngine.catalog()/resolveConf().
+        val effectiveSamsung = timerCatalog?.selected()?.samsung ?: timerSamsungMode
+        if (effectiveSamsung && timerSamsungManagerProblem != null) {
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = "Samsung Manager Required",
+                headline = "Samsung Manager Required",
+                reason = timerSamsungManagerProblem,
+            )
+        }
+        if (!effectiveSamsung && !hasAnyManager) {
+            // The timer binary auto-discovers a manager's libksud.so; warn but
+            // keep it actionable only when the catalog itself is usable.
+            val catalogOk = timerCatalog != null && (timerCatalog.selected() != null || timerCatalog.automatic() != null)
+            if (!catalogOk) {
+                return CompatibilityVerdict(
+                    level = CompatibilityLevel.UNSUPPORTED,
+                    badge = "No Profile Matched",
+                    headline = "No Timer Profile",
+                    reason = "No packaged timer kernel profile matches ${telemetry.kernelRelease}.",
+                )
+            }
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = "Manager Required",
+                headline = "KernelSU Manager Required",
+                reason = "Install a supported KernelSU manager (KernelSU, KernelSU-Next, SukiSU…) so the timer can late-load its module.",
+            )
+        }
+        val pinned = timerCatalog?.selected()
+        val auto = timerCatalog?.automatic()
+        if (timerCatalog == null || (timerCatalog.override.isNotBlank() && pinned == null && auto == null) ||
+            (timerCatalog.override.isBlank() && auto == null)
+        ) {
+            val why = when {
+                timerCatalog == null -> "Timer profile catalog is not loaded yet."
+                timerCatalog.override.isNotBlank() ->
+                    "Pinned timer profile ${timerCatalog.override} was not found and no automatic profile matches ${telemetry.kernelRelease}."
+                else -> "No packaged timer profile matches ${telemetry.kernelRelease} (${if (effectiveSamsung) "Samsung" else "generic"} mode)."
+            }
+            return CompatibilityVerdict(
+                level = CompatibilityLevel.UNSUPPORTED,
+                badge = "No Profile Matched",
+                headline = "No Timer Profile",
+                reason = why,
+            )
+        }
+        val chosen = pinned ?: auto
+        val modeLabel = if (chosen?.samsung == true) "Samsung chain" else "generic shell"
+        return CompatibilityVerdict(
+            level = CompatibilityLevel.COMPATIBLE,
+            badge = "Timer · CVE-2026-98260",
+            headline = "Ready to Root",
+            reason = "Shizuku UID 2000 ready · $modeLabel · profile ${chosen?.label ?: "auto"} (${chosen?.banner() ?: "?"}).",
+        )
     }
 
     /** Full non-blocking snapshot executed on Dispatchers.IO. */
@@ -652,6 +789,8 @@ object DeviceInfoPanel {
         verdict: CompatibilityVerdict,
         newMethod: Boolean,
         ksuNext: Boolean,
+        method: ExploitMethod = if (newMethod) ExploitMethod.DirtyFrag else ExploitMethod.Legacy,
+        extraLines: List<String> = emptyList(),
     ): String = buildString {
         appendLine("UniRoot Next Diagnostics (v${com.uniroot.app.BuildConfig.VERSION_NAME} / ${com.uniroot.app.BuildConfig.VERSION_CODE})")
         appendLine("Device:       ${t.marketingName} (${t.modelCode})")
@@ -661,7 +800,14 @@ object DeviceInfoPanel {
         appendLine("Security:     Bootloader ${t.bootloaderState} · SELinux ${t.selinuxState}${t.knoxState?.let { " · Knox $it" } ?: ""}")
         appendLine("Root Status:  ${t.rootState} (${t.rootDetail})")
         appendLine("Managers:     ${t.installedManagers.joinToString(", ") { "${it.label} ${it.versionName} (${it.versionCode})" }.ifEmpty { "None installed" }}")
-        appendLine("Mode:         ${if (newMethod) "New Exploit (DirtyFrag)" else "Old Exploit (Profiles)"} · ${if (ksuNext) "KernelSU Next" else "KernelSU"}")
+        val modeLine = when (method) {
+            ExploitMethod.DirtyFrag -> "New Exploit (DirtyFrag) · ${if (ksuNext) "KernelSU Next" else "KernelSU"}"
+            ExploitMethod.Legacy -> "Old Exploit (Profiles) · ${if (ksuNext) "KernelSU Next" else "KernelSU"}"
+            ExploitMethod.Wacom -> "Wacom HID (CVE-2026-99491)"
+            ExploitMethod.Timer -> "POSIX CPU Timer (CVE-2026-98260)"
+        }
+        appendLine("Mode:         $modeLine")
+        for (line in extraLines) appendLine(line)
         appendLine("Verdict:      [${verdict.level}] ${verdict.badge} — ${verdict.reason}")
         appendLine("Fingerprint:  ${t.fingerprint}")
     }

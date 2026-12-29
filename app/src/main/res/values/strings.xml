@@ -210,4 +210,10 @@
     <string name="app_update_auto_check_summary">Silent 6-hour cached check against GitHub Releases (MahanYTT/UniRoot-Next)</string>
     <string name="app_update_install_failed">Could not open Android package installer</string>
     <string name="manager_opened">Opening KernelSU manager…</string>
+    <string name="shizuku_not_running_toast">Shizuku is not running. Start Shizuku (wireless debugging) first.</string>
+    <string name="instant_root_unsupported_method">Instant Root supports DirtyFrag and Legacy profile methods only. Switch method on the Home tab first.</string>
+    <string name="method_dirtyfrag_subtitle">Fast · New</string>
+    <string name="method_legacy_subtitle">Old Exploit</string>
+    <string name="method_wacom_subtitle">CVE-2026-99491</string>
+    <string name="method_timer_subtitle">CVE-2026-98260</string>
 </resources>

@@ -1,0 +1,36 @@
+UniRoot Next — Wacom HID backend notices
+=========================================
+
+The bundled Wacom HID (CVE-2026-99491) payload files in this directory
+(run.sh, run_99491.sh, s26u_99491, 99491_ko-syms.txt, 99491_ksu_module*.bin
+and 99491-profiles/*) are redistributed from 1Root-S26 (1Root).
+
+Upstream project: 1Root (CVE-2026-99491 / S26 exploit controller)
+Upstream license: MIT License
+Copyright (c) 2026 woshigenm
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Third-party components referenced by the upstream project:
+- KernelSU / KernelSU-Next modules are subject to their upstream licenses
+  (GPL-3.0 for KernelSU kernel/userspace components). Keep upstream notices
+  when redistributing prebuilt modules.
+- Shizuku is licensed under Apache-2.0.
+
+UniRoot Next itself is licensed under the MIT License (see repository LICENSE).

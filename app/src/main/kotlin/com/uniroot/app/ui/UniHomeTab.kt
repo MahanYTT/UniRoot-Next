@@ -79,6 +79,9 @@ import com.uniroot.app.R
 import com.uniroot.app.engine.AppUpdateUiState
 import com.uniroot.app.engine.CompatibilityLevel
 import com.uniroot.app.engine.DeviceInfoPanel
+import com.uniroot.app.engine.ExploitMethod
+import com.uniroot.app.engine.SuManager
+import com.uniroot.app.engine.TimerProfile
 import com.uniroot.app.newmethod.KsudUpdateCheckState
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -334,7 +337,7 @@ private fun HeroStatusCard(
         isRunning -> "ROOTING"
         isRooted -> "ROOTED"
         verdict.level == CompatibilityLevel.COMPATIBLE -> "READY"
-        verdict.level == CompatibilityLevel.CAUTION -> if (state.newMethod) "CAUTION" else "ACTION NEEDED"
+        verdict.level == CompatibilityLevel.CAUTION -> if (state.method == ExploitMethod.Legacy) "ACTION NEEDED" else "CAUTION"
         else -> "UNSUPPORTED"
     }
     val pulseMode = when {
@@ -342,28 +345,37 @@ private fun HeroStatusCard(
         verdict.level == CompatibilityLevel.COMPATIBLE -> PulseMode.BREATHE
         else -> PulseMode.STATIC
     }
+    val usesStepper = state.method != ExploitMethod.Legacy
     val headline = when {
-        isRunning -> if (state.newMethod) (state.newMethodStage.ifBlank { "Running DirtyFrag…" }) else "Running Exploit…"
+        isRunning -> if (usesStepper) (state.newMethodStage.ifBlank { "Running exploit…" }) else "Running Exploit…"
         isRooted -> stringResource(R.string.status_rooted)
         else -> verdict.headline
     }
     val subtitle = when {
-        isRunning -> if (state.newMethod) "Progress ${state.newMethodProgress}% · Tap progress bar to view console" else "Executing legacy pipeline…"
+        isRunning -> if (usesStepper) "Progress ${state.newMethodProgress}% · Tap progress bar to view console" else "Executing legacy pipeline…"
         isRooted -> buildString {
             append(state.telemetry.rootDetail.ifBlank { "su uid=0 active" })
-            val mgr = state.telemetry.managerForFlavor(state.ksuNextMode) ?: state.telemetry.installedManagers.firstOrNull()
-            if (mgr != null) append(" · ${mgr.label} ${mgr.versionName}")
+            val mgrLabel = when (state.method) {
+                ExploitMethod.Wacom, ExploitMethod.Timer -> state.selectedManager()?.let { "${it.label} ${it.versionName}" }
+                else -> null
+            }
+            if (mgrLabel != null) {
+                append(" · $mgrLabel")
+            } else {
+                val mgr = state.telemetry.managerForFlavor(state.ksuNextMode) ?: state.telemetry.installedManagers.firstOrNull()
+                if (mgr != null) append(" · ${mgr.label} ${mgr.versionName}")
+            }
             if (state.telemetry.selinuxState.isNotBlank() && state.telemetry.selinuxState != "Checking…") {
                 append(" · SELinux ${state.telemetry.selinuxState}")
             }
         }
         else -> verdict.reason
     }
-    val methodTag = if (state.newMethod) {
-        val kmi = state.telemetry.kmi ?: "Non-GKI"
-        "DirtyFrag · $kmi"
-    } else {
-        state.selectedProfileName ?: "Old Exploit"
+    val methodTag = when (state.method) {
+        ExploitMethod.DirtyFrag -> "DirtyFrag · ${state.telemetry.kmi ?: "Non-GKI"}"
+        ExploitMethod.Legacy -> state.selectedProfileName ?: "Old Exploit"
+        ExploitMethod.Wacom -> "Wacom HID · 99491"
+        ExploitMethod.Timer -> "Timer · 98260"
     }
 
     Box(
@@ -414,7 +426,7 @@ private fun HeroStatusCard(
                     text = methodTag,
                     containerColor = targetChipBg,
                     contentColor = targetChipFg,
-                    monospace = state.newMethod,
+                    monospace = usesStepper,
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
@@ -441,13 +453,18 @@ private fun HeroStatusCard(
 
             // Quick rooted actions (wraps gracefully on narrow screens / large font scales)
             if (isRooted && !isRunning) {
-                val bootActive = state.newMethodBootEnabled || state.instantRootEnabled || state.autoRootOnBoot
+                val bootActive = !state.method.needsShizuku &&
+                    (state.newMethodBootEnabled || state.instantRootEnabled || state.autoRootOnBoot)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val mgrLabel = if (state.ksuNextMode) "Open KSU Next" else "Open KernelSU"
+                    val mgrLabel = when (state.method) {
+                        ExploitMethod.Wacom, ExploitMethod.Timer ->
+                            state.selectedManager()?.let { "Open ${it.label}" } ?: "Open KernelSU"
+                        else -> if (state.ksuNextMode) "Open KSU Next" else "Open KernelSU"
+                    }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -834,8 +851,8 @@ private fun DeviceTelemetryCard(
 
 /**
  * Unified Exploit & Flavor Control Deck:
- * - Exploit Method: NEW EXPLOIT FIRST & DEFAULT | Old Exploit second
- * - KernelSU Flavor: KERNELSU NEXT FIRST & DEFAULT | KernelSU Classic second
+ * - Exploit Method: 2x2 selector (DirtyFrag, Legacy, Wacom HID, POSIX Timer)
+ * - KernelSU Flavor: shown for DirtyFrag / Legacy only
  */
 @Composable
 private fun ControlDeckCard(
@@ -854,32 +871,125 @@ private fun ControlDeckCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             UniSectionEyebrow("Exploit Method")
             Spacer(Modifier.height(8.dp))
-            UniSlidingSegmentedControl(
-                options = listOf(
-                    SegmentedOption("New Exploit", "Fast · DirtyFrag"),
-                    SegmentedOption("Old Exploit", "Legacy · Profiles"),
-                ),
-                selectedIndex = if (state.newMethod) 0 else 1,
-                onSelect = { idx -> actions.onRootMethodChanged(idx == 0) },
-                enabled = !state.running,
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MethodChoiceTile(
+                        title = "DirtyFrag",
+                        subtitle = "Fast · New",
+                        selected = state.method == ExploitMethod.DirtyFrag,
+                        enabled = !state.running,
+                        onClick = { actions.onRootMethodChanged(ExploitMethod.DirtyFrag) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MethodChoiceTile(
+                        title = "Legacy",
+                        subtitle = "Old Exploit",
+                        selected = state.method == ExploitMethod.Legacy,
+                        enabled = !state.running,
+                        onClick = { actions.onRootMethodChanged(ExploitMethod.Legacy) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MethodChoiceTile(
+                        title = "Wacom HID",
+                        subtitle = "CVE-2026-99491",
+                        selected = state.method == ExploitMethod.Wacom,
+                        enabled = !state.running,
+                        onClick = { actions.onRootMethodChanged(ExploitMethod.Wacom) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MethodChoiceTile(
+                        title = "Timer",
+                        subtitle = "CVE-2026-98260",
+                        selected = state.method == ExploitMethod.Timer,
+                        enabled = !state.running,
+                        onClick = { actions.onRootMethodChanged(ExploitMethod.Timer) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
 
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
-            Spacer(Modifier.height(14.dp))
+            if (state.method == ExploitMethod.DirtyFrag || state.method == ExploitMethod.Legacy) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+                Spacer(Modifier.height(14.dp))
 
-            UniSectionEyebrow("KernelSU Flavor")
-            Spacer(Modifier.height(8.dp))
-            UniSlidingSegmentedControl(
-                options = listOf(
-                    SegmentedOption("KernelSU Next"),
-                    SegmentedOption("KernelSU"),
-                ),
-                selectedIndex = if (state.ksuNextMode) 0 else 1,
-                onSelect = { idx -> actions.onKsuFlavorChanged(idx == 0) },
-                enabled = !state.running,
-            )
+                UniSectionEyebrow("KernelSU Flavor")
+                Spacer(Modifier.height(8.dp))
+                UniSlidingSegmentedControl(
+                    options = listOf(
+                        SegmentedOption("KernelSU Next"),
+                        SegmentedOption("KernelSU"),
+                    ),
+                    selectedIndex = if (state.ksuNextMode) 0 else 1,
+                    onSelect = { idx -> actions.onKsuFlavorChanged(idx == 0) },
+                    enabled = !state.running,
+                )
+            } else {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = when (state.method) {
+                        ExploitMethod.Wacom -> "Runs through Shizuku (shell UID 2000) with your selected KernelSU manager · CVE-2026-99491"
+                        else -> "Runs through Shizuku (shell UID 2000) · kernel profile resolved from uname -r · CVE-2026-98260"
+                    },
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun MethodChoiceTile(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val u = LocalUniColors.current
+    val container = if (selected) u.indigoContainer else MiuixTheme.colorScheme.surfaceVariant
+    val borderColor = if (selected) u.indigoBorder else u.cardBorder
+    val titleColor = if (selected) u.onIndigoContainer else MiuixTheme.colorScheme.onSurface
+    val subColor = if (selected) u.indigo else MiuixTheme.colorScheme.onSurfaceSecondary
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(container)
+            .border(if (selected) 1.2.dp else 0.75.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = titleColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = subtitle,
+            fontSize = 10.5.sp,
+            fontFamily = if (subtitle.startsWith("CVE-")) FontFamily.Monospace else FontFamily.Default,
+            color = subColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -891,11 +1001,26 @@ private fun PrimaryActionBlock(
     val u = LocalUniColors.current
     val isRooted = state.rooted || state.telemetry.rootedLive
     val verdict = state.compatibility
-    val canRun = when {
-        state.running -> false
-        isRooted -> false
-        state.newMethod -> state.telemetry.loaded && verdict.level != CompatibilityLevel.UNSUPPORTED
-        else -> state.selectedProfileName != null
+    val usesStepper = state.method != ExploitMethod.Legacy
+    val canRun = when (state.method) {
+        ExploitMethod.DirtyFrag -> !state.running && !isRooted && state.telemetry.loaded &&
+            verdict.level != CompatibilityLevel.UNSUPPORTED
+        ExploitMethod.Legacy -> !state.running && !isRooted && state.selectedProfileName != null
+        ExploitMethod.Wacom, ExploitMethod.Timer -> !state.running && !isRooted && state.telemetry.loaded &&
+            verdict.level == CompatibilityLevel.COMPATIBLE
+    }
+    val needsShizukuAction = state.method.needsShizuku && !state.running && !isRooted &&
+        verdict.badge == "Shizuku Required"
+    val blockedLabel = when {
+        state.method.needsShizuku && verdict.badge == "Shizuku Required" ->
+            if (state.shizukuActive) "Grant Shizuku Access" else "Start Shizuku First"
+        state.method.needsShizuku && verdict.badge == "Manager Required" -> "Select KernelSU Manager"
+        state.method.needsShizuku && verdict.badge == "Samsung Manager Required" -> "Install Samsung Manager"
+        state.method.needsShizuku && verdict.badge == "No Profile Matched" -> "No Kernel Profile"
+        state.method.needsShizuku && verdict.level == CompatibilityLevel.UNSUPPORTED -> "Not Supported"
+        state.method == ExploitMethod.DirtyFrag && !state.telemetry.loaded -> "Scanning device…"
+        !canRun -> "Not Supported"
+        else -> null
     }
 
     Column(
@@ -929,7 +1054,7 @@ private fun PrimaryActionBlock(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (state.newMethod) state.newMethodStage.ifBlank { "Rooting…" } else "Running legacy exploit…",
+                            text = if (usesStepper) state.newMethodStage.ifBlank { "Rooting…" } else "Running legacy exploit…",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = u.onSkyContainer,
@@ -937,7 +1062,7 @@ private fun PrimaryActionBlock(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (state.newMethod) {
+                        if (usesStepper) {
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "${state.newMethodProgress}%",
@@ -949,16 +1074,14 @@ private fun PrimaryActionBlock(
                         }
                     }
                     LinearProgressIndicator(
-                        progress = if (state.newMethod) frac else null,
+                        progress = if (usesStepper) frac else null,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
             } else {
                 val (label, icon) = when {
                     isRooted -> stringResource(R.string.action_already_root) to Icons.Rounded.CheckCircle
-                    state.newMethod && !state.telemetry.loaded -> "Scanning device…" to Icons.Rounded.Refresh
-                    !state.newMethod && verdict.badge == "Shizuku Required" -> "Start Shizuku First" to Icons.Rounded.WarningAmber
-                    !canRun -> "Not Supported" to Icons.Rounded.Block
+                    blockedLabel != null -> blockedLabel to Icons.Rounded.WarningAmber
                     else -> stringResource(R.string.action_run) to Icons.Rounded.Bolt
                 }
                 UniTactilePrimaryButton(
@@ -966,21 +1089,74 @@ private fun PrimaryActionBlock(
                     onClick = actions::onRun,
                     enabled = canRun,
                     icon = icon,
-                    containerColor = if (!state.newMethod && verdict.badge == "Shizuku Required") u.amber else MiuixTheme.colorScheme.primary,
+                    containerColor = if (needsShizukuAction || (blockedLabel != null && state.method.needsShizuku)) u.amber else MiuixTheme.colorScheme.primary,
                     contentColor = Color.White,
-                    disabledContainerColor = if (isRooted) u.emeraldContainer else MiuixTheme.colorScheme.disabledPrimaryButton,
-                    disabledContentColor = if (isRooted) u.onEmeraldContainer else MiuixTheme.colorScheme.disabledOnPrimaryButton,
+                    disabledContainerColor = when {
+                        isRooted -> u.emeraldContainer
+                        blockedLabel != null -> u.amberContainer
+                        else -> MiuixTheme.colorScheme.disabledPrimaryButton
+                    },
+                    disabledContentColor = when {
+                        isRooted -> u.onEmeraldContainer
+                        blockedLabel != null -> u.onAmberContainer
+                        else -> MiuixTheme.colorScheme.disabledOnPrimaryButton
+                    },
                 )
             }
         }
 
-        if (!isRooted && !state.running && state.newMethod && verdict.suggestOldExploit) {
+        if (needsShizukuAction) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (state.shizukuActive) u.indigoContainer else u.amberContainer)
+                    .border(
+                        1.dp,
+                        if (state.shizukuActive) u.indigoBorder else u.amberBorder,
+                        RoundedCornerShape(12.dp),
+                    )
+                    .clickable(enabled = !state.running) { actions.onShizukuPermissionRequest() }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (state.shizukuActive) "Grant Shizuku permission to UniRoot Next →"
+                    else "Shizuku is not running — start Shizuku (Wireless Debugging)",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (state.shizukuActive) u.onIndigoContainer else u.onAmberContainer,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        } else if (state.method == ExploitMethod.Timer && !state.running && !isRooted &&
+            state.timerEffectiveSamsung() && state.timerSamsungManagerProblem != null
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(u.amberContainer)
+                    .border(1.dp, u.amberBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text(
+                    text = state.timerSamsungManagerProblem,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = u.onAmberContainer,
+                )
+            }
+        }
+
+        if (!isRooted && !state.running && state.method == ExploitMethod.DirtyFrag && verdict.suggestOldExploit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(MiuixTheme.colorScheme.surfaceVariant)
-                    .clickable { actions.onRootMethodChanged(false) }
+                    .clickable { actions.onRootMethodChanged(ExploitMethod.Legacy) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
@@ -1004,22 +1180,23 @@ private fun ActiveMethodConfigSection(
     onAddProfile: () -> Unit,
 ) {
     AnimatedContent(
-        targetState = state.newMethod,
+        targetState = state.method,
         transitionSpec = {
             (fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 18 }) togetherWith
                 fadeOut(tween(120)) using SizeTransform(clip = false)
         },
         label = "method_cfg",
-    ) { isNew ->
-        if (isNew) {
-            NewMethodConfigCards(state = state, actions = actions)
-        } else {
-            OldMethodConfigCards(
+    ) { method ->
+        when (method) {
+            ExploitMethod.DirtyFrag -> NewMethodConfigCards(state = state, actions = actions)
+            ExploitMethod.Legacy -> OldMethodConfigCards(
                 state = state,
                 actions = actions,
                 onOpenProfileSheet = onOpenProfileSheet,
                 onAddProfile = onAddProfile,
             )
+            ExploitMethod.Wacom -> WacomConfigCards(state = state, actions = actions)
+            ExploitMethod.Timer -> TimerConfigCards(state = state, actions = actions)
         }
     }
 }
@@ -1469,6 +1646,500 @@ private fun OldMethodConfigCards(
                 summary = "Root My Galaxy feed, Instant Root, Auto-root & Latest KSU",
                 onClick = actions::onJumpToLegacySettings,
             )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Wacom HID (CVE-2026-99491) / POSIX timer (CVE-2026-98260) config
+// ---------------------------------------------------------------------
+
+@Composable
+private fun ShizukuStatusCard(
+    state: UniUiState,
+    actions: UniActions,
+    subtitle: String,
+) {
+    val u = LocalUniColors.current
+    val (label, bg, fg) = when {
+        !state.shizukuActive -> Triple("Not running", MiuixTheme.colorScheme.surfaceVariant, MiuixTheme.colorScheme.onSurfaceSecondary)
+        !state.shizukuPermitted -> Triple("Permission required", u.amberContainer, u.onAmberContainer)
+        else -> Triple("Ready · shell UID 2000", u.emeraldContainer, u.onEmeraldContainer)
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, u.cardBorder, RoundedCornerShape(20.dp)),
+        cornerRadius = 20.dp,
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
+        insideMargin = PaddingValues(14.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Shizuku Shell",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    )
+                }
+                UniStatusBadge(text = label, containerColor = bg, contentColor = fg)
+            }
+            if (!state.shizukuActive || !state.shizukuPermitted) {
+                if (!state.shizukuActive) {
+                    Text(
+                        text = "Start Shizuku from Wireless Debugging (or the Shizuku app), then refresh. UniRoot cannot run this exploit without Shizuku's shell permission.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = u.onAmberContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(u.amberContainer)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (state.shizukuActive && !state.shizukuPermitted) {
+                        ConfigActionButton(
+                            text = "Grant Shizuku permission",
+                            onClick = actions::onShizukuPermissionRequest,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    ConfigActionButton(
+                        text = "Refresh status",
+                        onClick = actions::onRefreshTelemetry,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfigCard(
+    content: @Composable () -> Unit,
+) {
+    val u = LocalUniColors.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, u.cardBorder, RoundedCornerShape(20.dp)),
+        cornerRadius = 20.dp,
+        colors = CardDefaults.defaultColors(color = MiuixTheme.colorScheme.surface),
+        insideMargin = PaddingValues(0.dp),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) { content() }
+    }
+}
+
+@Composable
+private fun ConfigActionButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+) {
+    val u = LocalUniColors.current
+    val bg = if (primary) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceContainerHigh
+    val fg = if (primary) Color.White else MiuixTheme.colorScheme.onSurfaceContainerHigh
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) bg else MiuixTheme.colorScheme.surfaceVariant)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) fg else MiuixTheme.colorScheme.onSurfaceSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private fun managerItemTitle(m: SuManager): String {
+    val ver = m.versionName.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+    return "${m.label}$ver (${m.packageName})"
+}
+
+@Composable
+private fun ManagerPickerRows(
+    state: UniUiState,
+    actions: UniActions,
+    note: String,
+) {
+    val u = LocalUniColors.current
+    if (state.suManagers.isNotEmpty()) {
+        val selectedIdx = state.suManagers
+            .indexOfFirst { it.packageName == (state.selectedManager()?.packageName) }
+            .coerceAtLeast(0)
+        OverlaySpinnerPreference(
+            title = "KernelSU Manager",
+            items = state.suManagers.map { DropdownItem(icon = null, title = managerItemTitle(it)) },
+            selectedIndex = selectedIdx,
+            showValue = true,
+            onSelectedIndexChange = { idx ->
+                state.suManagers.getOrNull(idx)?.let { actions.onSuManagerSelected(it.packageName) }
+            },
+        )
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(u.amberContainer)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = "No KernelSU-family manager detected",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = u.onAmberContainer,
+            )
+            Text(
+                text = note,
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                color = u.onAmberContainer,
+            )
+        }
+    }
+    HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+    SwitchPreference(
+        checked = state.disableModules,
+        onCheckedChange = actions::onDisableModulesChanged,
+        title = "Disable modules during exploit",
+        summary = "Passes CVE_KSU_DISABLE_MODULES=1 so the late-load starts without user modules",
+    )
+    if (state.suManagers.isEmpty()) {
+        Text(
+            text = "Install KernelSU, KernelSU-Next, SukiSU or another libksud manager, then refresh the device scan.",
+            fontSize = 11.sp,
+            color = MiuixTheme.colorScheme.onSurfaceSecondary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun WacomConfigCards(
+    state: UniUiState,
+    actions: UniActions,
+) {
+    val u = LocalUniColors.current
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ShizukuStatusCard(
+            state = state,
+            actions = actions,
+            subtitle = "Wacom HID (CVE-2026-99491) stages its payload through the Shizuku shell user (UID 2000).",
+        )
+
+        ConfigCard {
+            ManagerPickerRows(
+                state = state,
+                actions = actions,
+                note = "Wacom HID needs an installed manager's libksud.so to supply the KernelSU late-load module.",
+            )
+        }
+
+        ConfigCard {
+            val options = ArrayList<String>()
+            options.add("Auto (match kernel release)")
+            state.wacomProfiles.forEach { options.add(it.label) }
+            val selectedIdx = if (state.wacomProfileOverride.isBlank() || state.wacomProfileOverride == "auto") 0
+            else (state.wacomProfiles.indexOfFirst { it.id == state.wacomProfileOverride } + 1).coerceAtLeast(0)
+            OverlaySpinnerPreference(
+                title = "Wacom kernel profile",
+                items = options.map { DropdownItem(icon = null, title = it) },
+                selectedIndex = selectedIdx.coerceIn(0, options.lastIndex),
+                showValue = true,
+                onSelectedIndexChange = { idx ->
+                    if (idx <= 0) actions.onWacomProfileChanged("auto")
+                    else state.wacomProfiles.getOrNull(idx - 1)?.let { actions.onWacomProfileChanged(it.id) }
+                },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Stages run.sh, run_99491.sh, s26u_99491, symbol tables, 4 KernelSU modules and 100 profiles to /data/local/tmp/cve98260. Deploy runs automatically before the exploit.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ConfigActionButton(
+                        text = "Prepare payload",
+                        onClick = actions::onDeployWacom,
+                        enabled = !state.running,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ConfigActionButton(
+                        text = "Clean staged files",
+                        onClick = actions::onCleanWacom,
+                        enabled = !state.running,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        ConfigCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "CVE-2026-99491 · ARM64 GKI 2.0",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = u.indigo,
+                )
+                Text(
+                    text = "A parked exploit is deliberately left running (killing it can panic the kernel). Reboot before retrying. On success UniRoot restarts the selected manager and, when available, LSPosed.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+                Text(
+                    text = "Backend: 1Root-S26 (MIT License).",
+                    fontSize = 10.5.sp,
+                    color = u.textTertiary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimerConfigCards(
+    state: UniUiState,
+    actions: UniActions,
+) {
+    val u = LocalUniColors.current
+    val catalog = state.timerCatalog
+    val pin = state.timerProfileOverride.trim()
+    val pinnedProfile = catalog?.profiles?.firstOrNull { it.name == pin && pin.isNotEmpty() }
+    val effectiveSamsung = pinnedProfile?.samsung ?: state.timerSamsungMode
+    val profileOptions = catalog?.profiles.orEmpty()
+        .filter { it.samsung == effectiveSamsung }
+        .sortedWith(compareBy({ it.kind }, { it.name }))
+    val autoProfile = catalog?.automatic()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ShizukuStatusCard(
+            state = state,
+            actions = actions,
+            subtitle = "POSIX CPU timer (CVE-2026-98260) stages and runs timer, kernel profiles and ksud through the Shizuku shell user (UID 2000).",
+        )
+
+        // Mode + kernel profile
+        ConfigCard {
+            SwitchPreference(
+                checked = state.timerSamsungMode,
+                onCheckedChange = actions::onTimerSamsungModeChanged,
+                title = "Samsung chain (diabl0w/KernelSU)",
+                summary = "Runs timer --samsung fake with the bundled Samsung ksud. Requires the samsung-v* KernelSU build.",
+            )
+            if (effectiveSamsung && state.timerSamsungManagerProblem != null) {
+                Text(
+                    text = state.timerSamsungManagerProblem,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = u.onAmberContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(u.amberContainer)
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            val optionTitles = ArrayList<String>()
+            val autoTitle = if (autoProfile != null && autoProfile.samsung == effectiveSamsung) {
+                "Auto — ${autoProfile.label} [${autoProfile.banner()}]"
+            } else {
+                "Auto — no matching ${if (effectiveSamsung) "Samsung" else "generic"} profile"
+            }
+            optionTitles.add(autoTitle)
+            profileOptions.forEach { p ->
+                val kindTag = when (p.kind) {
+                    "samsung" -> "Samsung"
+                    "dirty" -> "Device"
+                    else -> "Generic"
+                }
+                optionTitles.add("${p.label} · ${p.banner()} · $kindTag")
+            }
+            val selectedIdx = if (pin.isEmpty()) 0
+            else (profileOptions.indexOfFirst { it.name == pin } + 1).coerceAtLeast(0)
+            OverlaySpinnerPreference(
+                title = "Kernel profile",
+                items = optionTitles.map { DropdownItem(icon = null, title = it) },
+                selectedIndex = selectedIdx.coerceIn(0, optionTitles.lastIndex),
+                showValue = true,
+                onSelectedIndexChange = { idx ->
+                    if (idx <= 0) actions.onTimerProfileSelected("")
+                    else profileOptions.getOrNull(idx - 1)?.let { actions.onTimerProfileSelected(it.name) }
+                },
+            )
+            val runningLine = if (catalog != null) {
+                "Running uname -r: ${catalog.runningRelease} · page ${catalog.runningPageSize} · ${state.telemetry.modelCode.ifBlank { state.telemetry.marketingName }} / Android ${state.telemetry.androidVersion}"
+            } else {
+                "Loading packaged timer profiles…"
+            }
+            val chosen = state.timerSelectedProfile()
+            Text(
+                text = runningLine + if (chosen != null) "\nSelected: ${chosen.label} (${chosen.name})${if (pin.isNotEmpty()) " · pinned" else " · automatic"}" else "\nNo matching profile — pick one manually.",
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            SwitchPreference(
+                checked = state.timerForceProfile,
+                onCheckedChange = actions::onTimerForceProfileChanged,
+                title = "Force profile",
+                summary = "Append --force when the timer binary supports it (logs profile mismatches instead of refusing)",
+            )
+        }
+
+        // Manager + options
+        ConfigCard {
+            ManagerPickerRows(
+                state = state,
+                actions = actions,
+                note = "Generic timer late-load discovers a manager's libksud.so automatically, but a supported manager must be installed.",
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            SwitchPreference(
+                checked = state.timerKeepPermissive && !effectiveSamsung,
+                onCheckedChange = actions::onTimerKeepPermissiveChanged,
+                enabled = !effectiveSamsung,
+                title = "Keep SELinux permissive",
+                summary = if (effectiveSamsung) "Samsung mode leaves SELinux to ksud"
+                else "Retries setenforce 0 for 12s after KernelSU late-load (writes /data/local/tmp/ksu_enforce.log)",
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            SwitchPreference(
+                checked = state.timerSoftRestart,
+                onCheckedChange = actions::onTimerSoftRestartChanged,
+                title = "Soft restart Android after root",
+                summary = "Runs ksud soft-reboot once per boot after KernelSU is active (best-effort)",
+            )
+        }
+
+        // Timer status + maintenance
+        ConfigCard {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "Timer status",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                )
+                val info = state.timerInfo
+                if (info != null) {
+                    Text(
+                        text = "KernelSU: ${if (info.ksu) "active" else "not loaded"} · SELinux: ${info.selinux}\nseccomp: ${info.seccomp} · ksud: ${info.ksud}",
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    )
+                } else {
+                    Text(
+                        text = if (state.shizukuActive && state.shizukuPermitted) "Reading timer status…"
+                        else "Connect Shizuku to read KernelSU / SELinux / seccomp status.",
+                        fontSize = 11.5.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ConfigActionButton(
+                        text = "Prepare timer",
+                        onClick = { actions.onDeployTimer(false) },
+                        enabled = !state.running,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ConfigActionButton(
+                        text = "Reinstall timer",
+                        onClick = { actions.onDeployTimer(true) },
+                        enabled = !state.running,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ConfigActionButton(
+                        text = "Clean staged files",
+                        onClick = actions::onCleanTimer,
+                        enabled = !state.running,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "One exploit chain per boot. A parked attempt or parked KernelSU stage is never killed — reboot before retrying. Profile/device mismatch logs are advisory.",
+                    fontSize = 11.sp,
+                    lineHeight = 14.5.sp,
+                    color = u.textTertiary,
+                )
+                Text(
+                    text = "Backend: Chillet's Laboratory (MIT License). Samsung ksud: diabl0w/KernelSU.",
+                    fontSize = 10.5.sp,
+                    color = u.textTertiary,
+                )
+            }
         }
     }
 }

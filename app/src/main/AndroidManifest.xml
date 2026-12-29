@@ -13,8 +13,16 @@
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="me.weishu.kernelsu" />
         <package android:name="me.weishu.kernelsu.pr" />
+        <package android:name="com.derq31.kernelsu" />
         <package android:name="com.rifsxd.ksunext" />
         <package android:name="com.rifsxd.ksunext.debug" />
+        <package android:name="com.kowx712.kernelsu" />
+        <package android:name="com.sukisu.ultra" />
+        <package android:name="com.resukisu.resukisu" />
+        <package android:name="com.king.kernelsu" />
+        <package android:name="com.dark.ksu.manager" />
+        <package android:name="org.lsposed.manager" />
+        <package android:name="io.github.lsposed.manager" />
     </queries>
     <application
         android:label="@string/app_name"

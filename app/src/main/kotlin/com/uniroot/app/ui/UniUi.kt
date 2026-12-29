@@ -38,7 +38,13 @@ import com.uniroot.app.engine.CompatibilityLevel
 import com.uniroot.app.engine.CompatibilityVerdict
 import com.uniroot.app.engine.DeviceProfile
 import com.uniroot.app.engine.DeviceTelemetry
+import com.uniroot.app.engine.ExploitMethod
 import com.uniroot.app.engine.RunLogFile
+import com.uniroot.app.engine.SuManager
+import com.uniroot.app.engine.TimerCatalog
+import com.uniroot.app.engine.TimerInfo
+import com.uniroot.app.engine.TimerProfile
+import com.uniroot.app.engine.WacomProfileOption
 import com.uniroot.app.newmethod.KsudClassicProfiles
 import com.uniroot.app.newmethod.KsudNextProfile
 import com.uniroot.app.newmethod.KsudUpdateCheckState
@@ -85,6 +91,7 @@ internal fun formatLogTone(raw: String): Pair<String, LogTone> {
         clean.startsWith("[*]") || clean.startsWith("[NewMethod]") || clean.startsWith("[Pipeline]") ||
             clean.startsWith("[Daemon]") || clean.startsWith("[Mode]") ||
             clean.startsWith("[Engine]") || clean.startsWith("[Device]") ||
+            clean.startsWith("[Wacom]") || clean.startsWith("[Timer]") ||
             clean.startsWith("[KsudUpdate]") || clean.startsWith("[AppUpdate]") -> LogTone.PROGRESS
         else -> LogTone.DEFAULT
     }
@@ -95,6 +102,7 @@ data class UniUiState(
     val tab: UniTab = UniTab.HOME,
     // Default = New Exploit + KernelSU Next
     val newMethod: Boolean = true,
+    val method: ExploitMethod = ExploitMethod.DirtyFrag,
     val ksuNextMode: Boolean = true,
     val rooted: Boolean = false,
     val running: Boolean = false,
@@ -117,9 +125,27 @@ data class UniUiState(
     val latestKsuTag: String = "",
     val autoRootOnBoot: Boolean = false,
     val rmgStatus: String = "",
+    // Shared Shizuku-manager selection (Wacom HID / POSIX timer)
+    val suManagers: List<SuManager> = emptyList(),
+    val selectedManagerPackage: String? = null,
+    val disableModules: Boolean = false,
+    // Wacom HID (CVE-2026-99491)
+    val wacomProfiles: List<WacomProfileOption> = emptyList(),
+    val wacomProfileOverride: String = "auto",
+    // POSIX CPU timer (CVE-2026-98260)
+    val timerSamsungMode: Boolean = false,
+    val timerForceProfile: Boolean = false,
+    val timerKeepPermissive: Boolean = false,
+    val timerSoftRestart: Boolean = false,
+    val timerProfileOverride: String = "",
+    val timerCatalog: TimerCatalog? = null,
+    val timerInfo: TimerInfo? = null,
+    val timerSamsungManagerProblem: String? = null,
     // Execution sheet & logs
     val executionSheetVisible: Boolean = false,
     val executionSheetDismissible: Boolean = false,
+    /** Deploy/clean sheets show only the live log, not the 4-step root checklist. */
+    val executionStagingOnly: Boolean = false,
     val logLines: List<String> = emptyList(),
     val runLogs: List<RunLogFile> = emptyList(),
     val logViewerFile: RunLogFile? = null,
@@ -156,7 +182,24 @@ data class UniUiState(
     val autoCheckAppUpdates: Boolean = true,
     // Navigation helper
     val settingsScrollTarget: String? = null,
-)
+) {
+    /** Selected manager if still installed, else the first discovered manager. */
+    fun selectedManager(): SuManager? =
+        suManagers.firstOrNull { it.packageName == selectedManagerPackage } ?: suManagers.firstOrNull()
+
+    /** Pinned timer profile if present, else the automatic match from the catalog. */
+    fun timerSelectedProfile(): TimerProfile? {
+        val cat = timerCatalog ?: return null
+        return cat.selected() ?: cat.automatic()
+    }
+
+    /**
+     * Effective endgame for the timer: a pinned profile's own samsung_mode wins
+     * over the mode switch, exactly like TimerEngine.catalog()/resolveConf().
+     */
+    fun timerEffectiveSamsung(): Boolean =
+        timerCatalog?.selected()?.samsung ?: timerSamsungMode
+}
 
 interface UniActions {
     fun onTabSelected(tab: UniTab)
@@ -171,8 +214,22 @@ interface UniActions {
     fun onClearLiveLogs()
     fun onCloseExecutionSheet()
     // Method & flavor
-    fun onRootMethodChanged(newMethod: Boolean)
+    fun onRootMethodChanged(method: ExploitMethod)
     fun onKsuFlavorChanged(next: Boolean)
+    // Shizuku-manager methods (Wacom HID / POSIX timer)
+    fun onShizukuPermissionRequest()
+    fun onSuManagerSelected(packageName: String)
+    fun onDisableModulesChanged(enabled: Boolean)
+    fun onWacomProfileChanged(id: String)
+    fun onDeployWacom()
+    fun onCleanWacom()
+    fun onTimerSamsungModeChanged(enabled: Boolean)
+    fun onTimerForceProfileChanged(enabled: Boolean)
+    fun onTimerKeepPermissiveChanged(enabled: Boolean)
+    fun onTimerSoftRestartChanged(enabled: Boolean)
+    fun onTimerProfileSelected(name: String)
+    fun onDeployTimer(forceBinary: Boolean = false)
+    fun onCleanTimer()
     // New Method
     fun onNewMethodBootChanged(enabled: Boolean)
     fun onNewMethodSoftRebootChanged(enabled: Boolean)
