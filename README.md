@@ -30,6 +30,9 @@
 
 </div>
 
+> [!WARNING]
+> **Before you click that fork button,** consider making a PR instead.
+
 > [!CAUTION]
 > **Use at your own risk.** Kernel exploitation and late-load root modules carry inherent risks. Neither the maintainer nor contributors are responsible for bootloops, bricked devices, or data loss.
 
