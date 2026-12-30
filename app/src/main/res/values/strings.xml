@@ -214,6 +214,6 @@
     <string name="instant_root_unsupported_method">Instant Root supports DirtyFrag and Legacy profile methods only. Switch method on the Home tab first.</string>
     <string name="method_dirtyfrag_subtitle">Fast · New</string>
     <string name="method_legacy_subtitle">Old Exploit</string>
-    <string name="method_wacom_subtitle">CVE-2026-99491</string>
-    <string name="method_timer_subtitle">CVE-2026-98260</string>
+    <string name="method_wacom_subtitle">Beta · CVE-2026-99491</string>
+    <string name="method_timer_subtitle">Beta · CVE-2026-98260</string>
 </resources>

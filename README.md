@@ -110,6 +110,11 @@ Requires an `arm64-v8a` device on firmware **prior to the `CVE-2026-43284` secur
 | **Galaxy Z Fold 8** (`F976X 6.12.58`) | Shizuku (`UID 2000`) | KernelSU Classic & Next |
 | **Oppo Find X9** | Local / Shizuku | KernelSU Classic |
 
+### Experimental Backends — Beta (Untested)
+
+> [!WARNING]
+> **Wacom HID (`CVE-2026-99491`)** and **POSIX CPU Timer (`CVE-2026-98260`)** are **beta / experimental** backends and have not been tested on real devices yet. They require Shizuku (shell UID 2000) and are manual-only (never used for auto-root on boot). A failed attempt may require a reboot. If anything fails or misbehaves, please [open a GitHub Issue](https://github.com/MahanYTT/UniRoot-Next/issues) with your device model, `uname -r` kernel release, manager version, and the in-app run log.
+
 ---
 
 ## Quick Start

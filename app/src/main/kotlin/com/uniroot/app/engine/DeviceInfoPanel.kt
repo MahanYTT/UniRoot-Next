@@ -558,7 +558,7 @@ object DeviceInfoPanel {
         timerSamsungManagerProblem: String?,
         hasAnyManager: Boolean,
     ): CompatibilityVerdict {
-        val label = if (method == ExploitMethod.Wacom) "Wacom HID (CVE-2026-99491)" else "POSIX Timer (CVE-2026-98260)"
+        val label = if (method == ExploitMethod.Wacom) "Wacom HID (CVE-2026-99491, Beta)" else "POSIX Timer (CVE-2026-98260, Beta)"
         if (!telemetry.is64Bit || !telemetry.abi.startsWith("arm64")) {
             return CompatibilityVerdict(
                 level = CompatibilityLevel.UNSUPPORTED,
@@ -594,10 +594,10 @@ object DeviceInfoPanel {
             }
             return CompatibilityVerdict(
                 level = CompatibilityLevel.COMPATIBLE,
-                badge = "Wacom · CVE-2026-99491",
-                headline = "Ready to Root",
+                badge = "Wacom · Beta",
+                headline = "Ready to Root (Beta / Experimental)",
                 reason = "Shizuku UID 2000 ready · manager ${selectedManager.label} ${selectedManager.versionName}".trim() +
-                    " · Wacom HID payload stages to /data/local/tmp/cve98260.",
+                    " · Wacom HID payload stages to /data/local/tmp/cve98260. Not yet tested on real devices — report issues on GitHub.",
             )
         }
 
@@ -653,9 +653,9 @@ object DeviceInfoPanel {
         val modeLabel = if (chosen?.samsung == true) "Samsung chain" else "generic shell"
         return CompatibilityVerdict(
             level = CompatibilityLevel.COMPATIBLE,
-            badge = "Timer · CVE-2026-98260",
-            headline = "Ready to Root",
-            reason = "Shizuku UID 2000 ready · $modeLabel · profile ${chosen?.label ?: "auto"} (${chosen?.banner() ?: "?"}).",
+            badge = "Timer · Beta",
+            headline = "Ready to Root (Beta / Experimental)",
+            reason = "Shizuku UID 2000 ready · $modeLabel · profile ${chosen?.label ?: "auto"} (${chosen?.banner() ?: "?"}). Not yet tested on real devices — report issues on GitHub.",
         )
     }
 
@@ -803,8 +803,8 @@ object DeviceInfoPanel {
         val modeLine = when (method) {
             ExploitMethod.DirtyFrag -> "New Exploit (DirtyFrag) · ${if (ksuNext) "KernelSU Next" else "KernelSU"}"
             ExploitMethod.Legacy -> "Old Exploit (Profiles) · ${if (ksuNext) "KernelSU Next" else "KernelSU"}"
-            ExploitMethod.Wacom -> "Wacom HID (CVE-2026-99491)"
-            ExploitMethod.Timer -> "POSIX CPU Timer (CVE-2026-98260)"
+            ExploitMethod.Wacom -> "Wacom HID (CVE-2026-99491) [Beta / Experimental]"
+            ExploitMethod.Timer -> "POSIX CPU Timer (CVE-2026-98260) [Beta / Experimental]"
         }
         appendLine("Mode:         $modeLine")
         for (line in extraLines) appendLine(line)

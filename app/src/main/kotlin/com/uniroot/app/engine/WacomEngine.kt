@@ -372,7 +372,8 @@ object WacomEngine {
 
         log("[Device] ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
         log("[Device] Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        log("[Engine] Wacom HID CVE-2026-99491")
+        log("[Engine] Wacom HID CVE-2026-99491 [BETA / experimental — untested]")
+        log("[Engine] Report issues: https://github.com/MahanYTT/UniRoot-Next/issues")
         log("[Engine] Work directory: $WORK")
 
         if (manager == null || manager.packageName.isBlank()) {

@@ -6,7 +6,7 @@ plugins {
 }
 
 val appName = "UniRoot Next"
-val appVersionName = "5.5.2"
+val appVersionName = "5.5.3"
 
 android {
     namespace = "com.uniroot.app"
@@ -19,7 +19,7 @@ android {
         applicationId = "com.example.universalsystemporter"
         minSdk = 31
         targetSdk = 37
-        versionCode = 312
+        versionCode = 313
         versionName = appVersionName
         ndk {
             abiFilters += "arm64-v8a"

@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -902,7 +903,7 @@ private fun ControlDeckCard(
                 ) {
                     MethodChoiceTile(
                         title = "Wacom HID",
-                        subtitle = "CVE-2026-99491",
+                        subtitle = "Beta · CVE-2026-99491",
                         selected = state.method == ExploitMethod.Wacom,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.Wacom) },
@@ -910,7 +911,7 @@ private fun ControlDeckCard(
                     )
                     MethodChoiceTile(
                         title = "Timer",
-                        subtitle = "CVE-2026-98260",
+                        subtitle = "Beta · CVE-2026-98260",
                         selected = state.method == ExploitMethod.Timer,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.Timer) },
@@ -939,8 +940,8 @@ private fun ControlDeckCard(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = when (state.method) {
-                        ExploitMethod.Wacom -> "Runs through Shizuku (shell UID 2000) with your selected KernelSU manager · CVE-2026-99491"
-                        else -> "Runs through Shizuku (shell UID 2000) · kernel profile resolved from uname -r · CVE-2026-98260"
+                        ExploitMethod.Wacom -> "Runs through Shizuku (shell UID 2000) with your selected KernelSU manager · CVE-2026-99491\nBeta / experimental — not yet tested on real devices. Report issues on GitHub."
+                        else -> "Runs through Shizuku (shell UID 2000) · kernel profile resolved from uname -r · CVE-2026-98260\nBeta / experimental — not yet tested on real devices. Report issues on GitHub."
                     },
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
@@ -985,7 +986,7 @@ private fun MethodChoiceTile(
         Text(
             text = subtitle,
             fontSize = 10.5.sp,
-            fontFamily = if (subtitle.startsWith("CVE-")) FontFamily.Monospace else FontFamily.Default,
+            fontFamily = if (subtitle.contains("CVE-")) FontFamily.Monospace else FontFamily.Default,
             color = subColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1843,6 +1844,75 @@ private fun ManagerPickerRows(
     }
 }
 
+private const val ISSUES_URL = "https://github.com/MahanYTT/UniRoot-Next/issues"
+
+@Composable
+private fun ExperimentalNoticeCard(backend: String) {
+    val u = LocalUniColors.current
+    val uriHandler = LocalUriHandler.current
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, u.cardBorder, RoundedCornerShape(20.dp)),
+        cornerRadius = 20.dp,
+        colors = CardDefaults.defaultColors(color = u.amberContainer),
+        insideMargin = PaddingValues(14.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = u.onAmberContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "$backend · Beta / Experimental",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = u.onAmberContainer,
+                )
+            }
+            Text(
+                text = "This backend is new and has not been tested on real devices yet. Expect rough edges, and a failed attempt may require a reboot. If it fails or misbehaves, please report it on GitHub Issues with your device model, kernel release and run log.",
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+                color = u.onAmberContainer,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MiuixTheme.colorScheme.surface)
+                    .clickable { uriHandler.openUri(ISSUES_URL) }
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Report issues on GitHub",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = u.indigo,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = u.indigo,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun WacomConfigCards(
     state: UniUiState,
@@ -1853,6 +1923,8 @@ private fun WacomConfigCards(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ExperimentalNoticeCard("Wacom HID (CVE-2026-99491)")
+
         ShizukuStatusCard(
             state = state,
             actions = actions,
@@ -1924,7 +1996,7 @@ private fun WacomConfigCards(
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
-                    text = "CVE-2026-99491 · ARM64 GKI 2.0",
+                    text = "CVE-2026-99491 · ARM64 GKI 2.0 · BETA / EXPERIMENTAL",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = u.indigo,
@@ -1963,6 +2035,8 @@ private fun TimerConfigCards(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        ExperimentalNoticeCard("POSIX CPU timer (CVE-2026-98260)")
+
         ShizukuStatusCard(
             state = state,
             actions = actions,

@@ -1254,6 +1254,22 @@ internal fun UniAboutDialog(
                     },
                 )
                 Text(
+                    text = "Wacom HID (CVE-2026-99491) and POSIX CPU Timer (CVE-2026-98260) are beta / experimental backends and have not been tested on real devices yet. Please report failures, device details and logs on GitHub Issues.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                )
+                Text(
+                    text = "Report an Issue",
+                    fontSize = 12.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = u.indigo,
+                    textDecoration = TextDecoration.Underline,
+                    modifier = Modifier.clickable {
+                        uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next/issues")
+                    },
+                )
+                Text(
                     text = "Exploit backends: 1Root-S26 (MIT, woshigenm) for Wacom HID CVE-2026-99491 · " +
                         "Chillet's Laboratory (MIT, kpgc10kai) for POSIX CPU timer CVE-2026-98260 · " +
                         "Samsung ksud from diabl0w/KernelSU. See assets/*/NOTICE.txt.",

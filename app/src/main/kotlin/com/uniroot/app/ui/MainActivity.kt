@@ -1219,9 +1219,13 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 checkKsudUpdates(forceRefresh = false)
             }
             ExploitMethod.Legacy -> engine.appendLog("[Method] Legacy profiles selected")
-            ExploitMethod.Wacom -> engine.appendLog("[Method] Wacom HID (CVE-2026-99491) selected — Shizuku UID 2000 required")
+            ExploitMethod.Wacom -> engine.appendLog(
+                "[Method] Wacom HID (CVE-2026-99491) selected — Shizuku UID 2000 required · BETA / experimental (untested; report issues at https://github.com/MahanYTT/UniRoot-Next/issues)",
+            )
             ExploitMethod.Timer -> {
-                engine.appendLog("[Method] POSIX CPU timer (CVE-2026-98260) selected — Shizuku UID 2000 required")
+                engine.appendLog(
+                    "[Method] POSIX CPU timer (CVE-2026-98260) selected — Shizuku UID 2000 required · BETA / experimental (untested; report issues at https://github.com/MahanYTT/UniRoot-Next/issues)",
+                )
                 refreshTimerCatalog()
             }
         }
@@ -1292,7 +1296,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         executionStagingOnly = true
         newMethodProgress = 5
         newMethodStage = "Staging Wacom payload…"
-        engine.appendLog("[Wacom] Preparing payload in ${WacomEngine.WORK}…")
+        engine.appendLog("[Wacom] Preparing payload in ${WacomEngine.WORK}… [BETA / experimental — untested; report issues at https://github.com/MahanYTT/UniRoot-Next/issues]")
         lifecycleScope.launch {
             engine.setRunning(true)
             var ok = false
@@ -1429,7 +1433,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         newMethodProgress = 2
         newMethodStage = "Staging timer exploit…"
         engine.appendLog(
-            "[Timer] Preparing POSIX timer (CVE-2026-98260) — " +
+            "[Timer] Preparing POSIX timer (CVE-2026-98260) [BETA / experimental — untested] — " +
                 (if (samsung) "Samsung chain" else "generic shell") +
                 (if (forceBinary) " · force reinstall binary" else ""),
         )
@@ -1499,13 +1503,14 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         newMethodProgress = 2
         newMethodStage = if (samsung) "Starting Samsung timer chain…" else "Starting timer exploit…"
         engine.appendLog(
-            "[Timer] POSIX CPU timer (CVE-2026-98260) — " +
+            "[Timer] POSIX CPU timer (CVE-2026-98260) [BETA / experimental — untested] — " +
                 (if (samsung) "Samsung chain" else "generic shell") +
                 " · profile=${timerProfileOverride.ifBlank { "auto" }}" +
                 (if (timerForceProfile) " · force" else "") +
                 (if (timerKeepPermissive) " · keep-permissive" else "") +
                 (if (timerSoftRestart) " · soft-restart" else ""),
         )
+        engine.appendLog("[Timer] This backend is experimental — report issues at https://github.com/MahanYTT/UniRoot-Next/issues")
         lifecycleScope.launch {
             engine.setRunning(true)
             var status = "Failed"
