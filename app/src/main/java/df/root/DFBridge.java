@@ -243,6 +243,7 @@ public final class DFBridge {
         if (custom.isFile() && custom.length() > 100_000) {
             if (next) {
                 copyFile(custom, ksudNextReal);
+                disableLegacyNextLateLoadSoftReboot(ksudNextReal);
                 stageAsset(context, "df/ksud-wrapper-next.sh", ksudDest, reporter);
             } else {
                 ksudNextReal.delete();
@@ -273,9 +274,9 @@ public final class DFBridge {
         java.io.File dyn = com.uniroot.app.newmethod.KsudNextProfiles.selectedFile(context);
         if (dyn != null && dyn.isFile()) {
             copyFile(dyn, ksudDest);
-            applyNextSoftRebootMode(ksudDest, softReboot);
+            disableLegacyNextLateLoadSoftReboot(ksudDest);
             reporter.report("staged DYNAMIC ksud " + dyn.getName()
-                    + " (" + dyn.length() + " bytes, softReboot=" + softReboot + ")\n");
+                    + " (" + dyn.length() + " bytes)\n");
             return;
         }
         String asset = ksudNextAsset != null
@@ -289,7 +290,7 @@ public final class DFBridge {
             return;
         }
         stageAsset(context, asset, ksudDest, reporter);
-        applyNextSoftRebootMode(ksudDest, softReboot);
+        disableLegacyNextLateLoadSoftReboot(ksudDest);
     }
 
     /**
@@ -309,38 +310,29 @@ public final class DFBridge {
     }
 
     /**
-     * Toggles the late-load -> emulated_soft_reboot transition in ksud Next 3.4.0 / 3.4.2
-     * according to the user's "Auto soft reboot" switch. When softReboot is true, late-load
-     * transitions directly into emulated_soft_reboot (switch_mnt_ns(1) -> stop -> on_post_fs_data
-     * -> start -> on_services -> on_boot_completed) so Zygisk (Vector), LSPosed and global
-     * module mounts start cleanly.
+     * One-way sanitizer that reverts the legacy 4-byte `late-load -> emulated_soft_reboot`
+     * branch patch in bundled or previously cached ksud Next 3.4.0 / 3.4.2 binaries back
+     * to the stock instruction. Full soft reboot is now triggered safely after page-cache
+     * restoration and `/system/bin/atrace` unmount in `DfEngine.finishNextPostRoot()`.
      */
-    private static void applyNextSoftRebootMode(File ksudFile, boolean softReboot) {
+    private static void disableLegacyNextLateLoadSoftReboot(File ksudFile) {
         try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(ksudFile, "rw")) {
             long len = raf.length();
             // ksud Next 3.4.2 @ file offset 0x521238 (vaddr 0x522238)
             if (len > 0x52123cL) {
                 raf.seek(0x521238L);
-                int cur = Integer.reverseBytes(raf.readInt());
-                if (cur == 0x97ffd7a4 || cur == 0x17fff6ac) {
-                    int desired = softReboot ? 0x17fff6ac : 0x97ffd7a4;
-                    if (cur != desired) {
-                        raf.seek(0x521238L);
-                        raf.writeInt(Integer.reverseBytes(desired));
-                    }
+                if (Integer.reverseBytes(raf.readInt()) == 0x17fff6ac) {
+                    raf.seek(0x521238L);
+                    raf.writeInt(Integer.reverseBytes(0x97ffd7a4));
                     return;
                 }
             }
             // ksud Next 3.4.0 @ file offset 0x3af7c8 (vaddr 0x3b07c8)
             if (len > 0x3af7ccL) {
                 raf.seek(0x3af7c8L);
-                int cur = Integer.reverseBytes(raf.readInt());
-                if (cur == 0x97ffd858 || cur == 0x17fff6fb) {
-                    int desired = softReboot ? 0x17fff6fb : 0x97ffd858;
-                    if (cur != desired) {
-                        raf.seek(0x3af7c8L);
-                        raf.writeInt(Integer.reverseBytes(desired));
-                    }
+                if (Integer.reverseBytes(raf.readInt()) == 0x17fff6fb) {
+                    raf.seek(0x3af7c8L);
+                    raf.writeInt(Integer.reverseBytes(0x97ffd858));
                 }
             }
         } catch (Exception ignored) {

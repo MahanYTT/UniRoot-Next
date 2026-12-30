@@ -703,39 +703,7 @@ object DfKsudUpdater {
             }
         }
         check(ok) { "Verification failed — patched binary rejected" }
-        if (!classic) {
-            patchNextLateLoadSoftReboot(data, say)
-        }
         say("[OK] ${plan.size} modules injected, ${streams.size - plan.size} assets preserved")
         return data
-    }
-
-    private fun patchNextLateLoadSoftReboot(data: ByteArray, say: (String) -> Unit) {
-        fun readLe32(off: Int): Int =
-            (data[off].toInt() and 0xff) or
-                ((data[off + 1].toInt() and 0xff) shl 8) or
-                ((data[off + 2].toInt() and 0xff) shl 16) or
-                ((data[off + 3].toInt() and 0xff) shl 24)
-
-        fun writeLe32(off: Int, v: Int) {
-            data[off] = (v and 0xff).toByte()
-            data[off + 1] = ((v ushr 8) and 0xff).toByte()
-            data[off + 2] = ((v ushr 16) and 0xff).toByte()
-            data[off + 3] = ((v ushr 24) and 0xff).toByte()
-        }
-
-        // ksud Next 3.4.2 @ file 0x521238: bl #0x5180c8 -> b #0x51fce8
-        if (data.size > 0x52123c && readLe32(0x521238) == 0x97ffd7a4.toInt()) {
-            writeLe32(0x521238, 0x17fff6ac)
-            say("[+] Patched Next 3.4.2 late-load -> emulated_soft_reboot @0x521238")
-            return
-        }
-        // ksud Next 3.4.0 @ file 0x3af7c8: bl #0x3a6928 -> b #0x3ae3b4
-        if (data.size > 0x3af7cc && readLe32(0x3af7c8) == 0x97ffd858.toInt()) {
-            writeLe32(0x3af7c8, 0x17fff6fb)
-            say("[+] Patched Next 3.4.0 late-load -> emulated_soft_reboot @0x3af7c8")
-            return
-        }
-        say("[!] Warning: soft-reboot patch offset not matched for this ksud build; bundled 3.4.2-kdp-samsung is recommended if Zygisk/LSPosed does not auto-start.")
     }
 }
