@@ -600,6 +600,7 @@ object TimerEngine {
                                     conf.assetPath,
                                     "$CONF_DIR/${conf.rel}",
                                     "644",
+                                    normalizeLf = true,
                                 )
                                 confOk.incrementAndGet()
                             } catch (t: Throwable) {

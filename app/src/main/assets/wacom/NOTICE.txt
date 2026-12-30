@@ -5,7 +5,7 @@ The bundled Wacom HID (CVE-2026-99491) payload files in this directory
 (run.sh, run_99491.sh, s26u_99491, 99491_ko-syms.txt, 99491_ksu_module*.bin
 and 99491-profiles/*) are redistributed from 1Root-S26 (1Root).
 
-Upstream project: 1Root (CVE-2026-99491 / S26 exploit controller)
+Upstream project: 1Root-S26 (CVE-2026-99491 / S26 exploit controller, v3.2 payload)
 Upstream license: MIT License
 Copyright (c) 2026 woshigenm
 

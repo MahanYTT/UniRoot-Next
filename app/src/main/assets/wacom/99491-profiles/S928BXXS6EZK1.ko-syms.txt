@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 6.1.162-android14-11-34343818-abS928BXXS6EZK1
-# symbol_count: 235
+# symbol_count: 253
 # note: link-time VAs; ko_patch adds the boot slide
 _printk 0xffffffc0091140fc
 prepare_creds 0xffffffc0080e5304
@@ -237,3 +237,21 @@ audit_log_format 0xffffffc0081c598c
 audit_log_end 0xffffffc0081c6824
 shmem_file_setup 0xffffffc0082e8558
 init_cred 0xffffffc0097c4018
+__alloc_pages 0xffffffc008338684
+__kmalloc 0xffffffc0082fcd10
+__list_add_valid 0xffffffc0087f78c0
+__list_del_entry_valid 0xffffffc0087f797c
+anon_inode_getfile_secure 0xffffffc00840ebb4
+cpu_hwcaps 0xffffffc00a468648
+fortify_panic 0xffffffc009119c24
+gic_nonsecure_priorities 0xffffffc00a61c028
+kmalloc_trace 0xffffffc0082fd3d4
+kmemdup 0xffffffc0082ec7bc
+krealloc 0xffffffc0082fdf00
+kvmalloc_node 0xffffffc0082ed5cc
+kvrealloc 0xffffffc0082ed874
+module_alloc 0xffffffc0080332b4
+strscpy 0xffffffc009107614
+strscpy_pad 0xffffffc0087e18bc
+vfree 0xffffffc00832f7b4
+vmalloc 0xffffffc0083305f4

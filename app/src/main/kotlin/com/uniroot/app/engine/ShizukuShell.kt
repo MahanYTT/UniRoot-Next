@@ -9,6 +9,7 @@ import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
 import rikka.shizuku.ShizukuBinderWrapper
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -211,16 +212,53 @@ object ShizukuStage {
 
     fun sha256Hex(text: String): String = sha256Hex(text.toByteArray(Charsets.UTF_8))
 
-    fun localAssetSha256(context: Context, assetPath: String): String? = runCatching {
-        context.assets.open(assetPath).use { input ->
-            val md = MessageDigest.getInstance("SHA-256")
-            val buf = ByteArray(65536)
-            while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                md.update(buf, 0, n)
+    /**
+     * Converts CRLF to LF. Windows checkouts with core.autocrlf=true would
+     * otherwise ship shell scripts/conf files with \r, breaking mksh and the
+     * on-device line-based parsers.
+     */
+    fun normalizeLfBytes(bytes: ByteArray): ByteArray {
+        var hasCrLf = false
+        for (i in 0 until bytes.size - 1) {
+            if (bytes[i] == 0x0D.toByte() && bytes[i + 1] == 0x0A.toByte()) {
+                hasCrLf = true
+                break
             }
-            md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        if (!hasCrLf) return bytes
+        val out = ByteArrayOutputStream(bytes.size)
+        var i = 0
+        while (i < bytes.size) {
+            val b = bytes[i]
+            if (b == 0x0D.toByte() && i + 1 < bytes.size && bytes[i + 1] == 0x0A.toByte()) {
+                i++
+                continue
+            }
+            out.write(b.toInt())
+            i++
+        }
+        return out.toByteArray()
+    }
+
+    fun localAssetSha256(
+        context: Context,
+        assetPath: String,
+        normalizeLf: Boolean = false,
+    ): String? = runCatching {
+        if (normalizeLf) {
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
+            sha256Hex(normalizeLfBytes(bytes))
+        } else {
+            context.assets.open(assetPath).use { input ->
+                val md = MessageDigest.getInstance("SHA-256")
+                val buf = ByteArray(65536)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+                md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            }
         }
     }.getOrNull()
 
@@ -255,8 +293,15 @@ object ShizukuStage {
         assetPath: String,
         dst: String,
         mode: String = "755",
-    ): Long = context.assets.open(assetPath).use { input ->
-        stageStream(input, dst, assetPath, mode, -1L)
+        normalizeLf: Boolean = false,
+    ): Long {
+        if (!normalizeLf) {
+            return context.assets.open(assetPath).use { input ->
+                stageStream(input, dst, assetPath, mode, -1L)
+            }
+        }
+        val bytes = context.assets.open(assetPath).use { normalizeLfBytes(it.readBytes()) }
+        return stageBytes(bytes, dst, assetPath, mode)
     }
 
     suspend fun stageBytes(

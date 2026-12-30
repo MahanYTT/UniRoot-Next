@@ -43,6 +43,8 @@ object WacomEngine {
         "99491_ksu_module_5.15.bin",
         "99491_ksu_module_6.1.bin",
         "99491_ksu_module_6.6.bin",
+        "99491_ksu_module_6.12_wrecks.bin",
+        "99491_ksu_module_6.18.bin",
     )
 
     private val REQUIRED_ASSETS = listOf(
@@ -54,6 +56,11 @@ object WacomEngine {
     )
 
     private val EXECUTABLE_ASSETS = listOf("run.sh", "s26u_99491", "run_99491.sh")
+
+    /** Scripts, symbol tables and profiles must reach the device with LF endings. */
+    private fun isTextAsset(name: String): Boolean =
+        name.endsWith(".sh") || name.endsWith(".txt") || name.endsWith(".profile") ||
+            name.startsWith("$PROFILES_DIR/")
 
     // ---------------------------------------------------------------------
     // Asset discovery
@@ -163,7 +170,7 @@ object WacomEngine {
             var skipped = 0
             for (name in names) {
                 val assetPath = "$ASSET_ROOT/$name"
-                val localHash = ShizukuStage.localAssetSha256(context, assetPath)
+                val localHash = ShizukuStage.localAssetSha256(context, assetPath, normalizeLf = isTextAsset(name))
                 if (localHash == null) {
                     log("[!] Cannot read packaged asset $assetPath")
                     return false
@@ -192,6 +199,7 @@ object WacomEngine {
                                     assetPath = "$ASSET_ROOT/$name",
                                     dst = "$WORK/$name",
                                     mode = "755",
+                                    normalizeLf = isTextAsset(name),
                                 )
                             }
                         }.awaitAll()
@@ -255,9 +263,60 @@ object WacomEngine {
                 return true
             }
         }
+        val fallback = closestProfileSyms(context, kernelRelease)
+        if (fallback != null) {
+            val relative = "$PROFILES_DIR/$fallback"
+            if (fileReadable("$WORK/$relative")) {
+                log("[*] No exact profile for $kernelRelease; using kernel-version fallback $relative")
+                log("Symbol table ready ($relative)")
+                return true
+            }
+        }
         log("[*] No exact profile symbol table for $kernelRelease; using generic $GENERIC_SYMS")
         log("Symbol table ready ($GENERIC_SYMS)")
         return true
+    }
+
+    /** Kernel version + Android release prefix, mirroring the binary fallback. */
+    private fun kernelVersionPrefix(release: String): String {
+        val first = release.substringBefore('-')
+        if (!release.contains('-')) return first
+        val rest = release.substringAfter('-')
+        return "$first-${rest.substringBefore('-')}"
+    }
+
+    private fun commonPrefixLength(a: String, b: String): Int {
+        val limit = minOf(a.length, b.length)
+        var i = 0
+        while (i < limit && a[i] == b[i]) i++
+        return i
+    }
+
+    /** Profile syms with the same kernel-version prefix and longest common prefix. */
+    private fun closestProfileSyms(context: Context, kernelRelease: String): String? {
+        val entries = runCatching { context.assets.list(ASSET_PROFILES) }.getOrNull().orEmpty()
+            .filter { it.endsWith(".ko-syms.txt") }.sorted()
+        val wantPrefix = kernelVersionPrefix(kernelRelease)
+        var best: String? = null
+        var bestLen = -1
+        for (entry in entries) {
+            val header = runCatching {
+                context.assets.open("$ASSET_PROFILES/$entry").bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.map { it.trimStart('\uFEFF').trim() }
+                        .firstOrNull { it.startsWith("# kernel_release:") }
+                        ?.removePrefix("# kernel_release:")
+                        ?.trim()
+                }
+            }.getOrNull()
+            if (header.isNullOrEmpty()) continue
+            if (kernelVersionPrefix(header) != wantPrefix) continue
+            val len = commonPrefixLength(kernelRelease, header)
+            if (len > bestLen) {
+                best = entry
+                bestLen = len
+            }
+        }
+        return best
     }
 
     private suspend fun fileReadable(path: String): Boolean {

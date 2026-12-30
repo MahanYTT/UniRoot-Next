@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 6.1.162-android14-11-34343818-abS921USQS6EZK1
-# symbol_count: 235
+# symbol_count: 253
 _printk ffffffc0091140fc
 prepare_creds ffffffc0080e5304
 kobject_del ffffffc0090f24e0
@@ -236,3 +236,21 @@ audit_log_format ffffffc0081c598c
 audit_log_end ffffffc0081c6824
 shmem_file_setup ffffffc0082e8558
 init_cred ffffffc0097c4018
+__alloc_pages ffffffc008338684
+__kmalloc ffffffc0082fcd10
+__list_add_valid ffffffc0087f78c0
+__list_del_entry_valid ffffffc0087f797c
+anon_inode_getfile_secure ffffffc00840ebb4
+cpu_hwcaps ffffffc00a468648
+fortify_panic ffffffc009119c24
+gic_nonsecure_priorities ffffffc00a61c028
+kmalloc_trace ffffffc0082fd3d4
+kmemdup ffffffc0082ec7bc
+krealloc ffffffc0082fdf00
+kvmalloc_node ffffffc0082ed5cc
+kvrealloc ffffffc0082ed874
+module_alloc ffffffc0080332b4
+strscpy ffffffc009107614
+strscpy_pad ffffffc0087e18bc
+vfree ffffffc00832f7b4
+vmalloc ffffffc0083305f4

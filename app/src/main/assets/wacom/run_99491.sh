@@ -8,8 +8,8 @@ export TMPDIR="$D"
 
 # Generated files must stay readable for the cred-changed child.
 umask 022
-# Zero the victim cred uid/gid fields; the cap-only path has no CAP_SETUID.
-export CAPONLY=0
+# CAPONLY is left at the binary default (1 = cap-only, same as the reference
+# runner).  CAPONLY=0 can still be set by the caller to also zero uid fields.
 
 log() { echo "$*"; }
 
@@ -26,7 +26,11 @@ if [ ! -f "$D/99491_ksu_module.bin" ]; then
   exit 1
 fi
 
-export CVE99491_KSUD_STAGE="$D/ksud"
+if [ -w "$D" ]; then
+  export CVE99491_KSUD_STAGE="$D/ksud"
+else
+  export CVE99491_KSUD_STAGE="/data/local/tmp/99491-ksud-$$"
+fi
 
 # Resolve release (manual profile override or running kernel)
 OVERRIDE="${CVE99491_RELEASE:-${CVE98260_RELEASE:-}}"
@@ -112,6 +116,33 @@ pick_syms() {
       echo "$f"; return 0
     fi
   done
+  # Same kernel version + android release, different firmware tag (e.g.
+  # S911BXXUAGZIF vs the bundled S911BXXSAGZK4 table): mirror the binary's
+  # kernel-version fallback and pick the profile table with the longest common
+  # prefix with the running release.
+  if [ -n "$want" ]; then
+    w1=${want%%-*}
+    wrest=${want#*-}
+    wprefix="$w1-${wrest%%-*}"
+    best=""
+    best_len=0
+    for f in "$D"/99491-profiles/*.ko-syms.txt; do
+      [ -f "$f" ] || continue
+      R=$(grep '^# kernel_release:' "$f" 2>/dev/null | head -n1 | sed 's/^# kernel_release: *//' | tr -d '\r')
+      [ -n "$R" ] || continue
+      r1=${R%%-*}
+      rrest=${R#*-}
+      rprefix="$r1-${rrest%%-*}"
+      [ "$rprefix" = "$wprefix" ] || continue
+      len=$(awk -v a="$want" -v b="$R" 'BEGIN { n = length(a) < length(b) ? length(a) : length(b); i = 0; while (i < n && substr(a, i + 1, 1) == substr(b, i + 1, 1)) i++; print i }')
+      if [ "$len" -gt "$best_len" ]; then
+        best="$f"; best_len="$len"
+      fi
+    done
+    if [ -n "$best" ]; then
+      echo "$best"; return 0
+    fi
+  fi
   # fallback generic
   if [ -f "$D/99491_ko-syms.txt" ]; then
     echo "$D/99491_ko-syms.txt"; return 0
@@ -127,7 +158,7 @@ if [ -n "$PROFILE" ]; then
   export CVE99491_PROFILE="${PROF_REL_EARLY:-$PROFILE}"
   log "[*] profile file=$PROFILE"
 else
-  log "[!] no 99491 profile matched ($REL); binary will use built-in/default profile"
+  log "[!] no exact 99491 profile for $REL; binary will use its kernel-version fallback"
 fi
 
 SYMS=""
@@ -144,7 +175,8 @@ else
   exit 1
 fi
 
-# 6.1 kernels use the rebuilt far-jump OneSU module; 6.12/6.6 keep the pinned one.
+# 6.1 kernels use the rebuilt far-jump OneSU module; 6.12 stages the pinned
+# OneSU 32792-7 module (99491_ksu_module.bin) for both CVE modes.
 PROF_REL="$REL"
 if [ -n "$PROFILE" ]; then
   R=$(grep '^release=' "$PROFILE" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '\r')
@@ -155,9 +187,25 @@ case "$PROF_REL" in
   6.1.*) [ -f "$D/99491_ksu_module_6.1.bin" ] && MODULE="$D/99491_ksu_module_6.1.bin" ;;
   6.6.*) [ -f "$D/99491_ksu_module_6.6.bin" ] && MODULE="$D/99491_ksu_module_6.6.bin" ;;
   5.15.*) [ -f "$D/99491_ksu_module_5.15.bin" ] && MODULE="$D/99491_ksu_module_5.15.bin" ;;
+  6.18.*) [ -f "$D/99491_ksu_module_6.18.bin" ] && MODULE="$D/99491_ksu_module_6.18.bin" ;;
+esac
+# S948BXXU7ZZLF: keep default OneSU 32792 module (artifact module did not
+# resolve the soft_reboot panic on this kernel build).
+# Pair module with selected manager: wrecks ksud (me.weishu.kernelsu) loads
+# the wrecks 6.12 module; OneSU (default above) pairs with one.su.kernelsu.
+# Mismatched pairing freezes/reboots in the late-load stage.
+case "${CVE_KSU_MANAGER:-}:$PROF_REL" in
+  me.weishu.kernelsu:6.12.*)
+    if [ -f "$D/99491_ksu_module_6.12_wrecks.bin" ]; then
+      MODULE="$D/99491_ksu_module_6.12_wrecks.bin"
+    else
+      # Never silently fall back to OneSU with wrecks ksud (late-load freeze).
+      log "FAIL=missing_wrecks_module (me.weishu.kernelsu selected; tap Deploy payload to stage 99491_ksu_module_6.12_wrecks.bin)"
+      exit 1
+    fi
+    ;;
 esac
 if [ -f "$MODULE" ]; then
-  export CVE99491_MODULE="$MODULE"
   log "[*] module file=$MODULE"
 else
   log "FAIL=missing_pinned_module"
@@ -168,12 +216,15 @@ if [ -n "${CVE98260_RELEASE:-}" ]; then
   export CVE99491_RELEASE="$CVE98260_RELEASE"
 fi
 
-# Keep the canonical names in sync: some payload binaries read these
-# directly, and the work dir is shared with other builds.
-cp -f "$SYMS" "$D/ko-syms.txt" 2>/dev/null || true
-cp -f "$MODULE" "$D/ksu_module.bin" 2>/dev/null || true
-export CVE99491_SYMS="$D/ko-syms.txt"
-export CVE99491_MODULE="$D/ksu_module.bin"
+# Pass the freshly selected files directly via env; never redirect to canonical
+# names in $D that may be stale or root-owned from a previous run.
+export CVE99491_SYMS="$SYMS"
+export CVE99491_MODULE="$MODULE"
+chmod 644 "$SYMS" "$MODULE" 2>/dev/null || true
+
+# Best-effort canonical mirror (atomic replace) for any external reader.
+cp -f "$SYMS" "$D/ko-syms.txt.new.$$" 2>/dev/null && mv -f "$D/ko-syms.txt.new.$$" "$D/ko-syms.txt" 2>/dev/null || rm -f "$D/ko-syms.txt.new.$$" 2>/dev/null || true
+cp -f "$MODULE" "$D/ksu_module.bin.new.$$" 2>/dev/null && mv -f "$D/ksu_module.bin.new.$$" "$D/ksu_module.bin" 2>/dev/null || rm -f "$D/ksu_module.bin.new.$$" 2>/dev/null || true
 
 chmod 755 "$D/s26u_99491" 2>/dev/null || true
 "$D/s26u_99491" 2>&1

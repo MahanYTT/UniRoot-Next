@@ -1,0 +1,17 @@
+# On-device shell scripts and text assets must stay LF on every checkout
+# (Windows core.autocrlf=true would otherwise break mksh and conf parsers).
+*.sh text eol=lf
+*.conf text eol=lf
+*.profile text eol=lf
+app/src/main/assets/wacom/*.txt text eol=lf
+app/src/main/assets/wacom/99491-profiles/** text eol=lf
+app/src/main/assets/df/ksud-next/* text eol=lf
+app/src/main/assets/wacom/NOTICE.txt text eol=lf
+app/src/main/assets/timer/NOTICE.txt text eol=lf
+
+# Binary payloads: never touch line endings.
+*.bin binary
+*.so binary
+*.ko binary
+app/src/main/assets/timer/timer binary
+app/src/main/assets/wacom/s26u_99491 binary

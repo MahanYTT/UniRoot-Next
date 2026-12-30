@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 6.12.69-android16-6-pb4d3caf-abogkiS948BXXS4BZIG-4k
-# symbol_count: 251
+# symbol_count: 259
 _printk ffffffc08010d034
 prepare_creds ffffffc080145e50
 kobject_del ffffffc080365360
@@ -252,3 +252,11 @@ audit_log_format ffffffc08025c464
 audit_log_end ffffffc08033da2c
 shmem_file_setup ffffffc0802b7678
 init_cred ffffffc0827237b0
+__tracepoint_sys_exit ffffffc0828bc7e0
+anon_inode_getfd ffffffc08074debc
+free_pages ffffffc08011ca74
+fsnotify_destroy_group ffffffc08074a8bc
+get_free_pages_noprof ffffffc0800d445c
+mutex_trylock ffffffc081344bcc
+security_sid_to_context ffffffc0802f3200
+simple_read_from_buffer ffffffc080354a0c

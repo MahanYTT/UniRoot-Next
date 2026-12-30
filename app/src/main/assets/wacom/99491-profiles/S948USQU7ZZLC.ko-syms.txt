@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 6.12.69-android16-6-p79489ee-abogkiS948USQU7ZZLC-4k
-# symbol_count: 251
+# symbol_count: 259
 # note: link-time VAs; ko_patch adds the boot slide
 _printk 0xffffffc080110078
 prepare_creds 0xffffffc08013c984
@@ -253,3 +253,11 @@ audit_log_format 0xffffffc08025d314
 audit_log_end 0xffffffc080342f8c
 shmem_file_setup 0xffffffc0802b7644
 init_cred 0xffffffc0827237b0
+__tracepoint_sys_exit 0xffffffc0828bccc0
+fsnotify_destroy_group 0xffffffc08074b1a0
+anon_inode_getfd 0xffffffc08074e878
+mutex_trylock 0xffffffc081347314
+security_sid_to_context 0xffffffc0802f2f58
+get_free_pages_noprof 0xffffffc0800dc0b4
+simple_read_from_buffer 0xffffffc0803596dc
+free_pages 0xffffffc0800fef2c

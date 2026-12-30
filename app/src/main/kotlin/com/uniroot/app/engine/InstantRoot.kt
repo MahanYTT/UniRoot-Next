@@ -244,7 +244,7 @@ class InstantRoot(private val context: Context, private val log: (String) -> Uni
         val flavorTag = if (flavor == "kernelsu_next") "next" else "ksu"
         val persistentName = if (flavor == "kernelsu_next") "ksud-next" else "ksud-classic"
         val wrapperAsset = runCatching {
-            context.assets.open("df/dfreroot-wrapper.sh").use { it.readBytes() }
+            context.assets.open("df/dfreroot-wrapper.sh").use { ShizukuStage.normalizeLfBytes(it.readBytes()) }
         }.getOrNull() ?: run {
             record("[InstantRoot] df/dfreroot-wrapper.sh asset missing — rebuild the app")
             return false

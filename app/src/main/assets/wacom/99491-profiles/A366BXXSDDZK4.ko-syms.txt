@@ -1,4 +1,5 @@
 # format: 1
+# symbol_count: 252
 # kernel_release: 6.6.118-android15-8-34442516-user-abA366BXXSDDZK4-4k
 # note: link-time VAs; ko_patch adds the boot slide
 _printk ffffffc0811366e4
@@ -238,3 +239,18 @@ audit_log_format ffffffc0801c86e4
 audit_log_end ffffffc0801c9408
 shmem_file_setup ffffffc0803019ec
 init_cred ffffffc081812018
+__alloc_pages ffffffc08035cc68
+__kmalloc ffffffc080317820
+anon_inode_getfile_secure ffffffc080434bd0
+fortify_panic ffffffc08113b960
+kmalloc_trace ffffffc080317da4
+kmemdup ffffffc0803065cc
+krealloc ffffffc080318864
+kvmalloc_node ffffffc080307190
+kvrealloc ffffffc080307428
+module_alloc ffffffc08002fa88
+strscpy ffffffc0811296b8
+strscpy_pad ffffffc0807eb9d8
+system_cpucaps ffffffc082506660
+vfree ffffffc080351df8
+vmalloc ffffffc080352b90

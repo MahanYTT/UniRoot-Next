@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 6.6.127-android15-8-p33f4ffe-abogkiS938BXXUCDZIF-4k
-# symbol_count: 237
+# symbol_count: 252
 _printk ffffffc081150b88
 prepare_creds ffffffc0800e418c
 kobject_del ffffffc08112e928
@@ -238,3 +238,18 @@ audit_log_format ffffffc0801c83c0
 audit_log_end ffffffc0801c90e4
 shmem_file_setup ffffffc080303110
 init_cred ffffffc082360788
+__alloc_pages ffffffc08035eab0
+__kmalloc ffffffc08031900c
+anon_inode_getfile_secure ffffffc080436f2c
+fortify_panic ffffffc081155e00
+kmalloc_trace ffffffc080319590
+kmemdup ffffffc080307cf0
+krealloc ffffffc08031a050
+kvmalloc_node ffffffc0803088b4
+kvrealloc ffffffc080308b4c
+module_alloc ffffffc08002f8d8
+strscpy ffffffc081143b4c
+strscpy_pad ffffffc0807fcd78
+system_cpucaps ffffffc082559860
+vfree ffffffc080353ba0
+vmalloc ffffffc080354938

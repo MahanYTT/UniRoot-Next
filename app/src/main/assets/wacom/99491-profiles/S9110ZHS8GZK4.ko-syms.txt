@@ -1,6 +1,6 @@
 # format: 1
 # kernel_release: 5.15.197-android13-8-34343818-abS9110ZHS8GZK4
-# symbol_count: 233
+# symbol_count: 257
 # note: link-time VAs; ko_patch adds the boot slide
 _printk 0xffffffc008195b64
 prepare_creds 0xffffffc00811ee0c
@@ -235,3 +235,27 @@ audit_log_format 0xffffffc00825c278
 audit_log_end 0xffffffc00825c480
 shmem_file_setup 0xffffffc0083c7c80
 init_cred 0xffffffc00a197ea0
+__alloc_pages 0xffffffc008431004
+__cfi_slowpath_diag 0xffffffc0083510b8
+__kmalloc 0xffffffc008468eb4
+__list_add_valid 0xffffffc008a53a0c
+__list_del_entry_valid 0xffffffc008a53940
+__ubsan_handle_cfi_check_fail_abort 0xffffffc0083510a0
+alloc_anon_inode 0xffffffc00851264c
+alloc_file_pseudo 0xffffffc0084be4e4
+arm64_const_caps_ready 0xffffffc00af4b0b0
+cpu_hwcap_keys 0xffffffc00af4b0c0
+cpu_hwcaps 0xffffffc00af4b088
+gic_nonsecure_priorities 0xffffffc00af4b098
+kmem_cache_alloc_trace 0xffffffc008464ee0
+kmemdup 0xffffffc0083cf918
+krealloc 0xffffffc0083e6f74
+kvmalloc_node 0xffffffc0083ce698
+kvrealloc 0xffffffc0083d0064
+module_alloc 0xffffffc008047580
+security_inode_init_security_anon 0xffffffc0089077d8
+strcpy 0xffffffc008aca394
+strscpy 0xffffffc008ac9e6c
+strscpy_pad 0xffffffc008ac9d20
+vfree 0xffffffc00842a77c
+vmalloc 0xffffffc0084295c4

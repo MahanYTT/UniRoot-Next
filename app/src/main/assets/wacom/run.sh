@@ -38,7 +38,8 @@ if [ -z "$SO" ] || [ ! -f "$SO" ]; then
     echo "FAIL=missing_native_lib"
     exit 1
 fi
-chmod 755 "$D/magicroot"
+# A previous root-owned stage may prevent chmod; the -x check below still gates.
+chmod 755 "$D/magicroot" 2>/dev/null || true
 if [ ! -x "$D/magicroot" ]; then
     echo "FAIL=missing_launcher"
     exit 1
@@ -119,7 +120,7 @@ if [ -n "${CVE_KSU_MANAGER:-}" ]; then
     fi
     echo "[ksu] using selected manager=$MGR"
 else
-    for p in me.weishu.kernelsu com.derq31.kernelsu com.rifsxd.ksunext \
+    for p in one.su.kernelsu me.weishu.kernelsu com.derq31.kernelsu com.rifsxd.ksunext \
              com.kowx712.kernelsu com.sukisu.ultra com.resukisu.resukisu \
              com.king.kernelsu com.dark.ksu.manager; do
         try_manager "$p" && break
@@ -138,6 +139,13 @@ if [ -z "$KMI_ANDROID" ]; then
 fi
 KMI="android${KMI_ANDROID}-${KMI_MM}"
 BUNDLED_KO="$D/ksu-ko/${KMI}_kernelsu.ko"
+# Pair module with manager: wrecks ksud (me.weishu.kernelsu) loads the wrecks
+# module; the OneSU module is for one.su.kernelsu. Mismatched pairing hangs
+# the late-load stage (freeze/reboot on 99491/98260 endgame).
+if [ "$MGR" = "me.weishu.kernelsu" ] && [ -s "$D/ksu-ko/android16-6.12_wrecks_kernelsu.ko" ]; then
+    BUNDLED_KO="$D/ksu-ko/android16-6.12_wrecks_kernelsu.ko"
+    echo "[ksu] manager pairing: me.weishu.kernelsu -> wrecks module"
+fi
 MGR_VER=$(dumpsys package "$MGR" 2>/dev/null | sed -n 's/.*versionName=//p' | head -1)
 [ -n "$MGR_VER" ] || MGR_VER=unknown
 APK_STAMP=$(stat -c '%s-%Y' "$APK" 2>/dev/null || echo unknown)
@@ -147,7 +155,13 @@ mkdir -p "$CACHE" 2>/dev/null
 
 # Prefer bundled aarch64 KSU LKM (offline/fixed source); fall back to manager extraction.
 if [ -s "$BUNDLED_KO" ]; then
-    cp -f "$BUNDLED_KO" "$D/kernelsu.ko" || { echo "FAIL=stage_bundled_ko"; exit 1; }
+    # Unlink any stale root-owned target first; a failed create here means the
+    # shared work directory itself is no longer writable by shell (uid 2000).
+    rm -f "$D/kernelsu.ko" 2>/dev/null || true
+    cp -f "$BUNDLED_KO" "$D/kernelsu.ko" || {
+        echo "FAIL=stage_bundled_ko src=$BUNDLED_KO dir=$(stat -c '%U:%G:%a' "$D" 2>/dev/null || echo unknown)"
+        exit 1
+    }
     echo "[ksu] ko source=bundled kmi=$KMI file=$(basename "$BUNDLED_KO")"
     if [ -f "$CACHE/key" ] && [ "$(cat "$CACHE/key" 2>/dev/null)" = "$CACHE_KEY" ] \
        && [ -x "$CACHE/ksud" ]; then
