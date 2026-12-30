@@ -174,7 +174,7 @@ object DfEngine {
             return PostRootStatus.CANCELLED
         }
 
-        if (!runSu("id")) {
+        if (!runSu("[ \"\$(id -u)\" = 0 ]")) {
             if (isCancelled() || Thread.currentThread().isInterrupted) {
                 return PostRootStatus.CANCELLED
             }
@@ -195,11 +195,13 @@ object DfEngine {
             report("[Engine] Failed to restore /system/bin/logcat page cache or clean /system/bin/atrace mounts.")
             return PostRootStatus.FAILED
         }
-        val atraceClean = runSu("! grep -q ' /system/bin/atrace ' /proc/1/mountinfo 2>/dev/null")
+        val atraceClean = runSu(
+            "[ -r /proc/1/mountinfo ] && { grep -Fq ' /system/bin/atrace ' /proc/1/mountinfo; [ \$? -eq 1 ]; }"
+        )
         if (atraceClean) {
             report("[Engine] Restored /system/bin/logcat page cache and verified /system/bin/atrace mounts are clean.")
         } else {
-            report("[Engine] Restored /system/bin/logcat page cache, but residual /system/bin/atrace mount remains in PID 1.")
+            report("[Engine] Restored /system/bin/logcat page cache, but /proc/1/mountinfo could not be verified clean (or residual /system/bin/atrace mount remains).")
         }
 
         if (softReboot) {

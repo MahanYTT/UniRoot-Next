@@ -129,6 +129,15 @@ internal object DfBootRunner {
                     if (File("/dev/df").exists()) {
                         NewMethodBootReceiver.markBootSucceeded(appContext)
                         bootLog(appContext, "hooked between attempts — done")
+                        if (next) {
+                            val postStatus = DfEngine.finishNextPostRoot(softReboot, isCancelled) { msg ->
+                                bootLog(appContext, msg.trim())
+                            }
+                            bootLog(appContext, "post-root status=$postStatus")
+                            if (postStatus == DfEngine.PostRootStatus.SU_DENIED) {
+                                notifySuGrantRequired(appContext)
+                            }
+                        }
                         return true
                     }
                 }
@@ -166,22 +175,24 @@ internal object DfBootRunner {
                     )
                 )
             }
-            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.rifsxd.ksunext")
+            val launchIntent = listOf("com.rifsxd.ksunext", "com.rifsxd.ksunext.debug")
+                .firstNotNullOfOrNull { pkg -> context.packageManager.getLaunchIntentForPackage(pkg) }
                 ?: context.packageManager.getLaunchIntentForPackage(context.packageName)
-            val pi = launchIntent?.let {
-                PendingIntent.getActivity(
-                    context,
-                    0,
-                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-            }
+                ?: Intent(context, com.uniroot.app.ui.MainActivity::class.java)
+            val pi = PendingIntent.getActivity(
+                context,
+                0,
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val body = "Grant UniRoot Next root in KernelSU Next Manager to enable cleanup & soft reboot."
             val builder = Notification.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle("UniRoot Next: Superuser required")
-                .setContentText("Grant UniRoot Next root in KernelSU Next Manager to enable cleanup & soft reboot.")
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setContentIntent(pi)
                 .setAutoCancel(true)
-            if (pi != null) builder.setContentIntent(pi)
             nm.notify(7104, builder.build())
         }
     }

@@ -228,6 +228,7 @@ public final class DFBridge {
         if (custom.isFile() && custom.length() > 100_000) {
             if (next) {
                 copyFile(custom, ksudNextReal);
+                disableLegacyNextLateLoadSoftReboot(ksudNextReal);
                 stageAsset(context, "df/ksud-wrapper-next.sh", ksudDest, reporter);
             } else {
                 ksudNextReal.delete();
