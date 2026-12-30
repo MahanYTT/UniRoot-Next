@@ -70,10 +70,11 @@ object DfEngine {
 
         val rc = try {
             // For KernelSU Next, keep ksud's built-in emulated_soft_reboot disabled during
-            // late-load: ksud runs `stop; on_post_fs_data; start` before /system/bin/logcat
-            // page cache is restored (which triggers recursive atrace bind-mounts -> ENOSPC)
-            // and tearing down surfaceflinger can deadlock system_server on Android 17 / One UI 9.
-            // Safe post-root cleanup and zygote soft reboot run via finishNextPostRoot() after rc=0.
+            // late-load: running it before /system/bin/logcat page cache is restored triggers
+            // recursive /system/bin/atrace bind-mounts (ENOSPC) that can leave surfaceflinger
+            // stopped and system_server deadlocked on apexservice.
+            // Post-root cleanup (drop_caches + atrace unmount) and clean soft reboot run via
+            // finishNextPostRoot() after rc=0.
             val bridgeSoftReboot = if (ksuNext) false else softReboot
             df.root.DFBridge.run(context, ksuNext, bridgeSoftReboot, object : df.root.IReporter {
                 override fun report(msg: String?) {
@@ -121,35 +122,44 @@ object DfEngine {
         return rc
     }
 
+    enum class PostRootStatus {
+        OK,
+        SU_DENIED,
+        CANCELLED,
+        FAILED,
+    }
+
     /**
-     * Post-root cleanup and optional safe framework soft reboot for KernelSU Next.
+     * Post-root cleanup and optional soft reboot for KernelSU Next.
      *
      * Runs after [run] returns 0:
      *  1. Waits briefly for daemonized `ksud late-load` to finish mounting modules.
-     *  2. Drops page cache first so `/system/bin/logcat` returns to the stock ELF
-     *     binary (stopping any new recursive `/system/bin/atrace` bind-mounts), then
-     *     loops `umount -l /system/bin/atrace` in PID 1's mount namespace and the
-     *     current namespace until no stacked mounts remain.
-     *  3. When [softReboot] is true, restarts only `zygote` (`setprop ctl.restart zygote`),
-     *     which restarts `system_server`, SystemUI, and apps cleanly without stopping
-     *     `surfaceflinger` or breaking `apexservice`.
+     *  2. Verifies `su` access, drops page cache first so `/system/bin/logcat` returns
+     *     to the stock ELF binary (stopping any new recursive `/system/bin/atrace`
+     *     bind-mounts), loops `umount -l /system/bin/atrace` in PID 1's mount namespace
+     *     and the current namespace, and verifies `/proc/1/mountinfo` has no residual
+     *     `atrace` mounts.
+     *  3. When [softReboot] is true:
+     *     - If `atrace` mounts are confirmed clean and `/data/adb/ksud soft-reboot` is
+     *       available (pre-probed via `--help`), invokes `/data/adb/ksud soft-reboot`
+     *       (full `stop -> post-fs-data -> start -> services -> boot-completed`, enabling
+     *       Zygisk / LSPosed / native daemon modules). Once invoked, never falls back to
+     *       a second `ctl.restart zygote` on timeout/disconnect.
+     *     - Otherwise falls back to `setprop ctl.restart zygote`.
      *
      * Respects [isCancelled] and thread interruption so a cancelled boot service/job
-     * will not proceed to restart `zygote`.
-     *
-     * Requires superuser access for this app in KernelSU Next Manager; returns false if
-     * `su` is not yet granted or if cancelled.
+     * will not proceed to trigger a soft reboot.
      */
     fun finishNextPostRoot(
         softReboot: Boolean,
         isCancelled: () -> Boolean = { false },
         onLog: (String) -> Unit,
-    ): Boolean {
+    ): PostRootStatus {
         fun report(line: String) {
             Log.i(TAG, line)
             onLog(line)
         }
-        if (isCancelled() || Thread.currentThread().isInterrupted) return false
+        if (isCancelled() || Thread.currentThread().isInterrupted) return PostRootStatus.CANCELLED
 
         // Let daemonized ksud late-load finish metamodule::exec_mount_script & stages.
         try {
@@ -157,11 +167,19 @@ object DfEngine {
         } catch (ie: InterruptedException) {
             Thread.currentThread().interrupt()
             report("[Engine] Post-root cleanup cancelled.")
-            return false
+            return PostRootStatus.CANCELLED
         }
         if (isCancelled()) {
             report("[Engine] Post-root cleanup cancelled.")
-            return false
+            return PostRootStatus.CANCELLED
+        }
+
+        if (!runSu("[ \"\$(id -u)\" = 0 ]")) {
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                return PostRootStatus.CANCELLED
+            }
+            report("[Engine] Post-root cleanup/soft-reboot requires granting UniRoot Next superuser in KernelSU Next Manager.")
+            return PostRootStatus.SU_DENIED
         }
 
         val cleanupOk = runSu(
@@ -171,35 +189,69 @@ object DfEngine {
                 "true"
         )
         if (!cleanupOk) {
-            report("[Engine] Post-root cleanup/soft-reboot requires granting UniRoot Next superuser in KernelSU Next Manager.")
-            return false
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                return PostRootStatus.CANCELLED
+            }
+            report("[Engine] Failed to restore /system/bin/logcat page cache or clean /system/bin/atrace mounts.")
+            return PostRootStatus.FAILED
         }
-        report("[Engine] Restored /system/bin/logcat page cache and cleaned /system/bin/atrace mounts.")
+        val atraceClean = runSu(
+            "[ -r /proc/1/mountinfo ] && { grep -Fq ' /system/bin/atrace ' /proc/1/mountinfo; [ \$? -eq 1 ]; }"
+        )
+        if (atraceClean) {
+            report("[Engine] Restored /system/bin/logcat page cache and verified /system/bin/atrace mounts are clean.")
+        } else {
+            report("[Engine] Restored /system/bin/logcat page cache, but /proc/1/mountinfo could not be verified clean (or residual /system/bin/atrace mount remains).")
+        }
 
         if (softReboot) {
             if (isCancelled() || Thread.currentThread().isInterrupted) {
-                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
-                return false
+                report("[Engine] Soft reboot cancelled.")
+                return PostRootStatus.CANCELLED
             }
-            report("[Engine] Triggering safe framework soft reboot (ctl.restart zygote)…")
             try {
                 Thread.sleep(400L)
             } catch (ie: InterruptedException) {
                 Thread.currentThread().interrupt()
-                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
-                return false
+                report("[Engine] Soft reboot cancelled.")
+                return PostRootStatus.CANCELLED
             }
             if (isCancelled()) {
-                report("[Engine] Soft reboot cancelled before ctl.restart zygote.")
-                return false
+                report("[Engine] Soft reboot cancelled.")
+                return PostRootStatus.CANCELLED
             }
-            val restarted = runSu("setprop ctl.restart zygote")
-            if (!restarted) {
-                report("[Engine] Failed to trigger ctl.restart zygote.")
-                return false
+
+            val canFullSoftReboot = atraceClean &&
+                runSu("[ -x /data/adb/ksud ] && /data/adb/ksud soft-reboot --help >/dev/null 2>&1")
+            if (isCancelled() || Thread.currentThread().isInterrupted) {
+                report("[Engine] Soft reboot cancelled.")
+                return PostRootStatus.CANCELLED
+            }
+
+            if (canFullSoftReboot) {
+                report("[Engine] Triggering full KernelSU Next soft reboot (/data/adb/ksud soft-reboot)…")
+                // Once invoked, ksud soft-reboot daemonizes and stops userspace; never issue a
+                // second ctl.restart zygote on timeout or process disconnect.
+                val ok = runSu("/data/adb/ksud soft-reboot", timeoutSec = 25L)
+                if (!ok) {
+                    report("[Engine] /data/adb/ksud soft-reboot returned non-zero or timed out (skipping duplicate zygote restart).")
+                    return PostRootStatus.FAILED
+                }
+            } else {
+                val reason = if (!atraceClean) {
+                    "residual /system/bin/atrace mount detected"
+                } else {
+                    "/data/adb/ksud soft-reboot unavailable"
+                }
+                report("[Engine] $reason — falling back to ctl.restart zygote…")
+                val restarted = runSu("setprop ctl.restart zygote")
+                if (!restarted) {
+                    report("[Engine] Failed to trigger ctl.restart zygote.")
+                    return PostRootStatus.FAILED
+                }
             }
         }
-        return true
+        return PostRootStatus.OK
     }
 
     private fun runSu(cmd: String, timeoutSec: Long = 15L): Boolean {
