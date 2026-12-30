@@ -47,6 +47,33 @@ object DfKsudUpdater {
     private const val PREFS = "uniroot_prefs"
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
     private const val MAX_ELF_INFLATE_BYTES = 48 shl 20
+    private const val MAX_API_BYTES = 512 * 1024
+    private const val MAX_BINARY_BYTES = 64 * 1024 * 1024
+    private val ALLOWED_GITHUB_HOSTS = setOf(
+        "github.com",
+        "api.github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
+
+    private fun isAllowedGithubUrl(rawUrl: String): Boolean = runCatching {
+        val u = URL(rawUrl)
+        u.protocol.equals("https", ignoreCase = true) && u.host.lowercase() in ALLOWED_GITHUB_HOSTS
+    }.getOrDefault(false)
+
+    private fun readBounded(conn: HttpURLConnection, maxBytes: Int): ByteArray =
+        conn.inputStream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16_384)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                if (out.size() + n > maxBytes) throw IllegalStateException("Response exceeds $maxBytes bytes")
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        }
 
     private data class ReleaseMeta(
         val tag: String,
@@ -54,6 +81,7 @@ object DfKsudUpdater {
         val json: String,
         val niceName: String,
         val ksudDownloadUrl: String,
+        val ksudExpectedSha256: String? = null,
     )
 
     private fun localBestVersion(context: Context, classic: Boolean): String =
@@ -120,7 +148,7 @@ object DfKsudUpdater {
                     lastError = "HTTP $code"
                     continue
                 }
-                val json = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = String(readBounded(conn, MAX_API_BYTES), Charsets.UTF_8)
                 val meta = parseReleaseMeta(json, repo)
                 if (meta != null) {
                     val newEtag = conn.getHeaderField("ETag")
@@ -395,6 +423,9 @@ object DfKsudUpdater {
     // ------------------------------------------------------------------
 
     private fun httpGet(url: String, isGithubApi: Boolean = false): ByteArray {
+        if (!isAllowedGithubUrl(url)) {
+            throw IllegalArgumentException("Untrusted URL rejected: $url")
+        }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 45_000
@@ -404,6 +435,9 @@ object DfKsudUpdater {
         }
         return try {
             conn.connect()
+            if (!isAllowedGithubUrl(conn.url.toString())) {
+                throw IllegalArgumentException("Redirect to untrusted host rejected")
+            }
             val code = conn.responseCode
             if (code == 403 && conn.getHeaderField("X-RateLimit-Remaining") == "0") {
                 throw IllegalStateException("GitHub API rate limit reached (HTTP 403). Try again later.")
@@ -411,7 +445,7 @@ object DfKsudUpdater {
             if (code !in 200..299) {
                 throw IllegalStateException("HTTP $code for $url")
             }
-            conn.inputStream.use { it.readBytes() }
+            readBounded(conn, if (isGithubApi) MAX_API_BYTES else MAX_BINARY_BYTES)
         } finally {
             conn.disconnect()
         }
@@ -426,8 +460,12 @@ object DfKsudUpdater {
         if (tag.isEmpty()) return null
         val version = tag.removePrefix("v").removePrefix("V")
         val code = extractApkCode(jsonText)
-        val niceName = if (code != null) "$version-$code" else "$version-samsung"
+        val rawNice = if (code != null) "$version-$code" else "$version-samsung"
+        val niceName = rawNice.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.')
+            .ifEmpty { "latest-samsung" }
         var ksudUrl: String? = null
+        var ksudSha: String? = null
         val assets = obj.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -435,12 +473,23 @@ object DfKsudUpdater {
                 val name = a.optString("name", "")
                 if (name == "ksud-aarch64-linux-android") {
                     ksudUrl = a.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                    val digestRaw = if (a.isNull("digest")) "" else a.optString("digest", "")
+                    ksudSha = digestRaw.removePrefix("sha256:").trim()
+                        .takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+                        ?.lowercase()
                     break
                 }
             }
         }
         val finalUrl = ksudUrl ?: "https://github.com/$repo/releases/download/$tag/ksud-aarch64-linux-android"
-        ReleaseMeta(tag = tag, repo = repo, json = jsonText, niceName = niceName, ksudDownloadUrl = finalUrl)
+        ReleaseMeta(
+            tag = tag,
+            repo = repo,
+            json = jsonText,
+            niceName = niceName,
+            ksudDownloadUrl = finalUrl,
+            ksudExpectedSha256 = ksudSha,
+        )
     }.getOrNull()
 
     private fun fetchLatest(classic: Boolean): ReleaseMeta {
@@ -498,6 +547,13 @@ object DfKsudUpdater {
         say("[*] Downloading official ksud from ${meta.ksudDownloadUrl}…")
         val ksud = httpGet(meta.ksudDownloadUrl)
         say("    Downloaded ${ksud.size} bytes")
+        if (meta.ksudExpectedSha256 != null) {
+            val actualSha = sha256Hex(ksud)
+            check(actualSha.equals(meta.ksudExpectedSha256, ignoreCase = true)) {
+                "Downloaded ksud SHA-256 mismatch (expected ${meta.ksudExpectedSha256.take(12)}…, got ${actualSha.take(12)}…)"
+            }
+            say("    SHA-256 verified (${actualSha.take(12)}…)")
+        }
 
         val patched = patchKsud(context, ksud, meta, classic, ::say, onProgress)
 

@@ -114,6 +114,11 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
+private fun safeOpenUri(context: Context, uriHandler: androidx.compose.ui.platform.UriHandler, url: String) {
+    runCatching { uriHandler.openUri(url) }
+        .onFailure { Toast.makeText(context, "No browser app available", Toast.LENGTH_SHORT).show() }
+}
+
 /** Returns a fraction of the active window height in dp (accurate across split-screen, foldables, DeX). */
 @Composable
 private fun windowHeightFraction(fraction: Float, minDp: Dp, maxDp: Dp): Dp {
@@ -135,6 +140,7 @@ internal fun AppUpdateSheet(
 ) {
     val u = LocalUniColors.current
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val notesMaxHeight = windowHeightFraction(0.28f, 130.dp, 280.dp)
     val upd = state.appUpdateState
     val locked = upd is AppUpdateUiState.Downloading || upd is AppUpdateUiState.Verifying
@@ -307,7 +313,7 @@ internal fun AppUpdateSheet(
                         ) {
                             TextButton(
                                 text = "View on GitHub",
-                                onClick = { uriHandler.openUri(upd.release.htmlUrl) },
+                                onClick = { safeOpenUri(context, uriHandler, upd.release.htmlUrl) },
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(
@@ -362,7 +368,7 @@ internal fun AppUpdateSheet(
                         if (upd.release != null) {
                             TextButton(
                                 text = "Open on GitHub",
-                                onClick = { uriHandler.openUri(upd.release.htmlUrl) },
+                                onClick = { safeOpenUri(context, uriHandler, upd.release.htmlUrl) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -422,7 +428,12 @@ internal fun AppUpdateSheet(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             LinearProgressIndicator(progress = null, modifier = Modifier.fillMaxWidth())
-                            VerificationStepRow("SHA-256 digest integrity", upd.shaPassed)
+                            val shaLabel = if (upd.release.expectedSha256 != null) {
+                                "SHA-256 digest integrity"
+                            } else {
+                                "SHA-256 digest (not published in release)"
+                            }
+                            VerificationStepRow(shaLabel, upd.shaPassed)
                             VerificationStepRow("APK package & signing certificate match", upd.sigPassed)
                         }
                     }
@@ -568,7 +579,7 @@ internal fun AppUpdateSheet(
                                 )
                                 TextButton(
                                     text = "GitHub Releases",
-                                    onClick = { uriHandler.openUri(upd.release?.htmlUrl ?: AppUpdater.RELEASES_URL) },
+                                    onClick = { safeOpenUri(context, uriHandler, upd.release?.htmlUrl ?: AppUpdater.RELEASES_URL) },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -1186,6 +1197,7 @@ internal fun UniAboutDialog(
 ) {
     val u = LocalUniColors.current
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     val dialogMaxHeight = windowHeightFraction(0.68f, 260.dp, 560.dp)
     OverlayDialog(
         show = show,
@@ -1250,7 +1262,7 @@ internal fun UniAboutDialog(
                     color = u.indigo,
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable {
-                        uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next")
+                        safeOpenUri(context, uriHandler, "https://github.com/MahanYTT/UniRoot-Next")
                     },
                 )
                 Text(
@@ -1266,7 +1278,7 @@ internal fun UniAboutDialog(
                     color = u.indigo,
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable {
-                        uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next/issues")
+                        safeOpenUri(context, uriHandler, "https://github.com/MahanYTT/UniRoot-Next/issues")
                     },
                 )
                 Text(

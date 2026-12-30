@@ -32,6 +32,8 @@ class RootEngine(private val context: Context) {
 
     companion object {
         @Volatile var crashHandlerInstalled = false
+        private const val MAX_LOG_LINES = 5_000
+        private val SAFE_KASLR_RE = Regex("^(0x|0X)?[0-9a-fA-F]+$")
 
         /** profiles_json marker: key injected, helper install pending after the soft reboot. */
         const val INSTANT_STAGE_INJECTED = "injected"
@@ -442,10 +444,23 @@ class RootEngine(private val context: Context) {
         }
         val viaShell = runCatching {
             val p = ProcessBuilder("sh", "-c", "cat /proc/modules").redirectErrorStream(true).start()
+            val sb = StringBuilder()
+            val reader = Thread {
+                runCatching {
+                    p.inputStream.bufferedReader().use { r ->
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = r.read(buf)
+                            if (n < 0) break
+                            synchronized(sb) { sb.append(buf, 0, n) }
+                        }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
             val done = p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
-            val text = if (done) p.inputStream.bufferedReader().use { it.readText() } else ""
-            runCatching { p.destroy() }
-            text
+            if (!done) runCatching { p.destroyForcibly() }
+            reader.join(1_000)
+            if (done) synchronized(sb) { sb.toString() } else ""
         }.getOrDefault("")
         return moduleLinePresent(viaShell)
     }
@@ -463,7 +478,9 @@ class RootEngine(private val context: Context) {
     // unexpected reboot still leaves a complete Failed box behind.
     // ------------------------------------------------------------------
 
+    private val logLock = Any()
     private var activeRunStamp: String? = null
+    private var lastFinalizedStamp: String? = null
     private var activeRunProfile: String = ""
 
     private val runLogsDir: File get() = File(context.filesDir, "run-logs").apply { mkdirs() }
@@ -488,27 +505,41 @@ class RootEngine(private val context: Context) {
 
     fun beginRunLog(profileName: String) {
         val stamp = stampNow()
-        activeRunStamp = stamp
-        activeRunProfile = profileName
+        synchronized(logLock) {
+            activeRunStamp = stamp
+            lastFinalizedStamp = null
+            activeRunProfile = profileName
+        }
         runCatching { runLogFile(stamp, "Running").writeText(runLogHeader(stamp, "Running", profileName, 0)) }
     }
 
     private fun appendToActiveRunLog(lines: List<String>) {
-        val stamp = activeRunStamp ?: return
+        val stamp = synchronized(logLock) { activeRunStamp } ?: return
         runCatching { runLogFile(stamp, "Running").appendText(lines.joinToString("\n", postfix = "\n")) }
     }
 
     fun endRunLog(status: String, profileName: String, durationMs: Long) {
-        val stamp = activeRunStamp ?: return  // already finalized (ksud soft-reboot killed us)
-        activeRunStamp = null
+        val stamp = synchronized(logLock) {
+            val s = activeRunStamp ?: return
+            activeRunStamp = null
+            lastFinalizedStamp = s
+            s
+        }
+        writeRunLog(stamp, status, profileName, durationMs)
+    }
+
+    /** Re-writes the most recently finalized run log so post-root lines are included on disk. */
+    fun updateFinalizedRunLog(status: String, profileName: String, durationMs: Long) {
+        val stamp = synchronized(logLock) { lastFinalizedStamp } ?: return
         writeRunLog(stamp, status, profileName, durationMs)
     }
 
     private fun writeRunLog(stamp: String, status: String, profileName: String, durationMs: Long) {
+        val snapshot = synchronized(logLock) { _logLines.value }
         runCatching {
             runLogFile(stamp, "Running").delete()
             runLogFile(stamp, status).writeText(
-                runLogHeader(stamp, status, profileName, durationMs) + _logLines.value.joinToString("\n") + "\n")
+                runLogHeader(stamp, status, profileName, durationMs) + snapshot.joinToString("\n") + "\n")
             // keep the 30 most recent boxes only
             runLogsDir.listFiles { f -> f.extension == "txt" }?.sortedByDescending { it.name }?.drop(30)?.forEach { it.delete() }
         }
@@ -516,9 +547,12 @@ class RootEngine(private val context: Context) {
 
     /** Fallback for exceptions thrown outside the pipeline: no duplicate box. */
     fun abandonActiveRunLog() {
-        val stamp = activeRunStamp ?: return
-        activeRunStamp = null
-        writeRunLog(stamp, "Failed", activeRunProfile, 0)
+        val (stamp, prof) = synchronized(logLock) {
+            val s = activeRunStamp ?: return
+            activeRunStamp = null
+            s to activeRunProfile
+        }
+        writeRunLog(stamp, "Failed", prof, 0)
     }
 
     /** Root My Galaxy closeInterruptedRuns: a box left "Running" means a crash/reboot. */
@@ -622,13 +656,13 @@ class RootEngine(private val context: Context) {
     /** Kills a stale manager so it re-reads the freshly loaded module (shell can force-stop). */
     suspend fun forceStopKsuManager(pkg: String): Boolean = withContext(Dispatchers.IO) {
         if (!shizukuBinderActive() || !shizukuPermissionGranted()) return@withContext false
-        runDiagnosticCommand("am force-stop $pkg", true) == 0
+        runDiagnosticCommand("am force-stop ${ShizukuShell.shellQuote(pkg)}", true) == 0
     }
 
     /** Launches the manager via the Shizuku shell — reliable even from background. */
     suspend fun startManagerViaShizuku(pkg: String, activity: String): Boolean = withContext(Dispatchers.IO) {
         if (!shizukuBinderActive() || !shizukuPermissionGranted()) return@withContext false
-        runDiagnosticCommand("am start -n $pkg/$activity", true) == 0
+        runDiagnosticCommand("am start -n ${ShizukuShell.shellQuote("$pkg/$activity")}", true) == 0
     }
 
     // ---------------------------------------------------------------------
@@ -675,16 +709,23 @@ class RootEngine(private val context: Context) {
 
     fun appendLog(msg: String) {
         if (msg.isBlank()) return
-        // GhostLock-style: one entry per line so each line carries its own tone.
         val lines = msg.lineSequence().filter { it.isNotBlank() }.toList()
         if (lines.isEmpty()) return
-        _logLines.value = _logLines.value + lines
-        runCatching { File(context.filesDir, "current_run.log").appendText(lines.joinToString("\n", postfix = "\n")) }
-        appendToActiveRunLog(lines)
+        synchronized(logLock) {
+            val combined = _logLines.value + lines
+            _logLines.value = if (combined.size > MAX_LOG_LINES) combined.takeLast(MAX_LOG_LINES) else combined
+            runCatching { File(context.filesDir, "current_run.log").appendText(lines.joinToString("\n", postfix = "\n")) }
+            appendToActiveRunLog(lines)
+        }
         maybeReportProgress(lines)
     }
 
-    fun clearLogs() { _logLines.value = emptyList(); runCatching { File(context.filesDir, "current_run.log").delete() } }
+    fun clearLogs() {
+        synchronized(logLock) {
+            _logLines.value = emptyList()
+            runCatching { File(context.filesDir, "current_run.log").delete() }
+        }
+    }
 
     // ---------------------------------------------------------------------
     // Device / Shizuku
@@ -720,11 +761,46 @@ class RootEngine(private val context: Context) {
     // bloqué sur un thread — toute commande Shizuku doit avoir un timeout qui
     // détruit le processus et rend la main, sinon le pipeline gèle en silence.
     suspend fun runDiagnosticCommand(cmd: String, useShizuku: Boolean): Int = withContext(Dispatchers.IO) {
+        var p: Process? = null
         try {
-            val p = newShellProcess(cmd, useShizuku)
-            val ok = p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
-            if (!ok) { appendLog("[!] Command timed out: ${cmd.take(80)}"); p.destroyForcibly(); -2 } else 0
-        } catch (e: Exception) { appendLog("[!] Command failed: ${e.javaClass.simpleName} ${cmd.take(60)}"); -1 }
+            val proc = newShellProcess(cmd, useShizuku)
+            p = proc
+            val outDrain = Thread {
+                runCatching {
+                    proc.inputStream.use { s ->
+                        val b = ByteArray(4096)
+                        while (s.read(b) >= 0) { /* drain */ }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val errDrain = Thread {
+                runCatching {
+                    proc.errorStream.use { s ->
+                        val b = ByteArray(4096)
+                        while (s.read(b) >= 0) { /* drain */ }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+            val ok = proc.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+            if (!ok) {
+                appendLog("[!] Command timed out: ${cmd.take(80)}")
+                proc.destroyForcibly()
+                outDrain.join(1_000)
+                errDrain.join(1_000)
+                -2
+            } else {
+                outDrain.join(1_000)
+                errDrain.join(1_000)
+                runCatching { proc.exitValue() }.getOrDefault(-1)
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            runCatching { p?.destroyForcibly() }
+            throw ce
+        } catch (e: Exception) {
+            runCatching { p?.destroyForcibly() }
+            appendLog("[!] Command failed: ${e.javaClass.simpleName} ${cmd.take(60)}")
+            -1
+        }
     }
 
     suspend fun executeCommandAndReturnOutput(cmd: String, useShizuku: Boolean): String = withContext(Dispatchers.IO) {
@@ -817,7 +893,13 @@ class RootEngine(private val context: Context) {
         // réutiliser un offset périmé après un crash/redémarrage = écritures noyau
         // dans le vide = panic en boucle. Seul un offset saisi manuellement est utilisé.
         prefs.edit().remove("kaslr_cache_" + profile.name).apply()
-        val kaslr = profile.kaslrOffset
+        val rawKaslr = profile.kaslrOffset.trim()
+        val kaslr = if (rawKaslr.isNotEmpty() && SAFE_KASLR_RE.matches(rawKaslr)) {
+            rawKaslr
+        } else {
+            if (rawKaslr.isNotEmpty()) appendLog("[!] Ignoring invalid KASLR offset format")
+            ""
+        }
         if (kaslr.isNotEmpty()) appendLog("[KASLR] Forced Offset : $kaslr (manuel)")
 
         var process: Process? = null
@@ -836,7 +918,10 @@ class RootEngine(private val context: Context) {
                 try { context.assets.open("profiles/s26u-zzhk/pipeprobe").use { i -> FileOutputStream(probeLocal).use { o -> i.copyTo(o) } } } catch (_: Exception) {}
                 if (probeLocal.exists()) {
                     appendLog("[Probe] Staging pipeprobe…")
-                    val cpProbe = runDiagnosticCommand("cp ${probeLocal.absolutePath} /data/local/tmp/pipeprobe && chmod 755 /data/local/tmp/pipeprobe", true)
+                    val cpProbe = runDiagnosticCommand(
+                        "cp ${ShizukuShell.shellQuote(probeLocal.absolutePath)} /data/local/tmp/pipeprobe && chmod 755 /data/local/tmp/pipeprobe",
+                        true,
+                    )
                     if (cpProbe != 0) appendLog("[Probe] Could not stage pipeprobe (rc=$cpProbe) — continuing")
                     val probeOut = executeCommandAndReturnOutput("/data/local/tmp/pipeprobe 2>&1; echo; id; grep -E ^Seccomp|^NoNewPrivs /proc/self/status", true)
                     appendLog("[Probe] ${probeOut.ifBlank { "no output" }}")
@@ -861,8 +946,12 @@ class RootEngine(private val context: Context) {
                     val cveNormalPath = "/data/local/tmp/cve-2026-43499"
                     val cveRootPath = "/data/local/tmp/cve-2026-43499-root"
                     
-                    runDiagnosticCommand("cp ${profile.pathCveNormal} $cveNormalPath && cp ${profile.pathCveRoot} $cveRootPath && chmod 755 $cveNormalPath $cveRootPath", true)
-                    runDiagnosticCommand("cp ${profile.pathKsud} /data/local/tmp/ksud && cp ${profile.pathKo} /data/local/tmp/kernelsu.ko && chmod 755 /data/local/tmp/ksud", true)
+                    val qCveNormal = ShizukuShell.shellQuote(profile.pathCveNormal)
+                    val qCveRoot = ShizukuShell.shellQuote(profile.pathCveRoot)
+                    val qKsud = ShizukuShell.shellQuote(profile.pathKsud)
+                    val qKo = ShizukuShell.shellQuote(profile.pathKo)
+                    runDiagnosticCommand("cp $qCveNormal $cveNormalPath && cp $qCveRoot $cveRootPath && chmod 755 $cveNormalPath $cveRootPath", true)
+                    runDiagnosticCommand("cp $qKsud /data/local/tmp/ksud && cp $qKo /data/local/tmp/kernelsu.ko && chmod 755 /data/local/tmp/ksud", true)
                     
                     appendLog("[Exploit] Launching via LD_PRELOAD (Shell UID 2000)...")
                     launchCmd = "LD_PRELOAD=$cveNormalPath /system/bin/true > $logFilePath 2>&1 &"
@@ -878,9 +967,12 @@ class RootEngine(private val context: Context) {
                             appendLog("[KernelSU] dispatcher failure now fails closed — Samsung fallback hooks engage.")
                         }
                     }
-                    val koStage = if (isNext) "" else "cp ${profile.pathKo} /data/local/tmp/kernelsu.ko && "
-                    val stageRc = runDiagnosticCommand("cp ${profile.pathSo} /data/local/tmp/cve.so && cp /data/local/tmp/cve.so /data/local/tmp/preload.so && $koStage" +
-                        "cp $ksudForRun /data/local/tmp/ksud && chmod 755 /data/local/tmp/cve.so /data/local/tmp/preload.so /data/local/tmp/ksud", true)
+                    val qSo = ShizukuShell.shellQuote(profile.pathSo)
+                    val qKo = ShizukuShell.shellQuote(profile.pathKo)
+                    val qKsud = ShizukuShell.shellQuote(ksudForRun)
+                    val koStage = if (isNext) "" else "cp $qKo /data/local/tmp/kernelsu.ko && "
+                    val stageRc = runDiagnosticCommand("cp $qSo /data/local/tmp/cve.so && cp /data/local/tmp/cve.so /data/local/tmp/preload.so && $koStage" +
+                        "cp $qKsud /data/local/tmp/ksud && chmod 755 /data/local/tmp/cve.so /data/local/tmp/preload.so /data/local/tmp/ksud", true)
                     val staged = executeCommandAndReturnOutput("ls -la /data/local/tmp/cve.so /data/local/tmp/preload.so /data/local/tmp/ksud 2>&1; md5sum /data/local/tmp/ksud 2>/dev/null", true)
                     appendLog("[Shizuku] Stage rc=$stageRc; files:\n${staged.ifBlank { "NOT VISIBLE — copy failed?" }}")
 
@@ -888,7 +980,8 @@ class RootEngine(private val context: Context) {
                     // du helper exécuté en root via umh) — cf. root.c:140. Sans lui :
                     // échec propre "root umh missing CVE43499_ROOT_HELPER".
                     val helperCmd = if (!profile.pathCveRoot.isNullOrEmpty()) {
-                        runDiagnosticCommand("cp ${profile.pathCveRoot} /data/local/tmp/cve-2026-43499-root && chmod 755 /data/local/tmp/cve-2026-43499-root", true)
+                        val qHelper = ShizukuShell.shellQuote(profile.pathCveRoot)
+                        runDiagnosticCommand("cp $qHelper /data/local/tmp/cve-2026-43499-root && chmod 755 /data/local/tmp/cve-2026-43499-root", true)
                         "CVE43499_ROOT_HELPER=/data/local/tmp/cve-2026-43499-root "
                     } else ""
 
@@ -899,7 +992,7 @@ class RootEngine(private val context: Context) {
 
                     appendLog("[Exploit] Launching via LD_PRELOAD (Shell UID 2000)...")
                     val envVars = "EXPLOIT_ATTEMPTS=24 P0_ATTEMPT_TIMEOUT_SEC=20 $helperCmd"
-                    val kaslrEnv = if (kaslr.isNotEmpty()) "SLIDE_P0_OFFSET=$kaslr" else ""
+                    val kaslrEnv = if (kaslr.isNotEmpty()) "SLIDE_P0_OFFSET=${ShizukuShell.shellQuote(kaslr)}" else ""
                     // S26 (preload v10): the validated chain runs inside a live `sh`
                     // (LD_PRELOAD=... sh) — the payload re-execs ROOT_STAGE on sh and its
                     // pipe race needs a host that stays alive. Other profiles keep /system/bin/true.
@@ -1098,8 +1191,8 @@ class RootEngine(private val context: Context) {
 
                 if (success) {
                     appendLog("[Success] Root acquired!")
-                    val ksudPath = profile.pathKsud
-                    val koPath = File(profile.pathKo).absolutePath
+                    val ksudPath = ShizukuShell.shellQuote(profile.pathKsud)
+                    val koPath = ShizukuShell.shellQuote(File(profile.pathKo).absolutePath)
                     appendLog("[Daemon] Preparing ksud...")
                     val stageCmd = "/system/bin/mkdir -p /data/adb && /system/bin/cp $ksudPath /data/local/tmp/ksud-s25u-kdp && /system/bin/cp $ksudPath /data/local/tmp/.ksud-stage && /system/bin/cp $koPath /data/local/tmp/kernelsu.ko && /system/bin/chmod 755 /data/local/tmp/ksud-s25u-kdp /data/local/tmp/.ksud-stage"
                     appendLog("[Daemon] Injecting KernelSU (--late-load)...")
@@ -1107,17 +1200,35 @@ class RootEngine(private val context: Context) {
                     val helperPath = File(context.applicationInfo.nativeLibraryDir, "libcve43499root.so").absolutePath
                     val stagePb = ProcessBuilder(helperPath, "-c", stageCmd).redirectErrorStream(true)
                     val stageProcess = stagePb.start()
-                    val stageReader = BufferedReader(InputStreamReader(stageProcess.inputStream))
-                    var sLine: String?
-                    while (stageReader.readLine().also { sLine = it } != null) { sLine?.let { appendLog("[STAGE] $it") } }
-                    stageProcess.waitFor()
+                    val stageThread = Thread {
+                        runCatching {
+                            BufferedReader(InputStreamReader(stageProcess.inputStream)).use { r ->
+                                var sLine: String?
+                                while (r.readLine().also { sLine = it } != null) { sLine?.let { appendLog("[STAGE] $it") } }
+                            }
+                        }
+                    }.apply { isDaemon = true; start() }
+                    if (!stageProcess.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                        appendLog("[!] Stage helper timed out after 60s")
+                        stageProcess.destroyForcibly()
+                    }
+                    stageThread.join(2_000)
 
                     val latePb = ProcessBuilder(helperPath, "--late-load").redirectErrorStream(true)
                     val lateProcess = latePb.start()
-                    val lateReader = BufferedReader(InputStreamReader(lateProcess.inputStream))
-                    var lLine: String?
-                    while (lateReader.readLine().also { lLine = it } != null) { lLine?.let { appendLog("[LATE] $it") } }
-                    lateProcess.waitFor()
+                    val lateThread = Thread {
+                        runCatching {
+                            BufferedReader(InputStreamReader(lateProcess.inputStream)).use { r ->
+                                var lLine: String?
+                                while (r.readLine().also { lLine = it } != null) { lLine?.let { appendLog("[LATE] $it") } }
+                            }
+                        }
+                    }.apply { isDaemon = true; start() }
+                    if (!lateProcess.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
+                        appendLog("[!] Late-load helper timed out after 120s")
+                        lateProcess.destroyForcibly()
+                    }
+                    lateThread.join(2_000)
                     
                     appendLog("[Pipeline] Completed successfully!")
                     finalStatus = "Success"

@@ -135,8 +135,8 @@ object ProfileRules {
             if (!isNonZero(value)) return "$key must not be zero"
         }
         if (!isPositive(f["cred_cap_count"])) return "cred_cap_count must be greater than zero"
-        val pageSize = parse(f["page_size"])
-        val slab = parse(f["slab_size"])
+        val pageSize = parse(f["page_size"]) ?: -1L
+        val slab = parse(f["slab_size"]) ?: -1L
         if (pageSize <= 0 || (pageSize and (pageSize - 1)) != 0L) return "page_size is not a power of two"
         if (slab <= 0 || (slab and (slab - 1)) != 0L) return "slab_size is not a power of two"
         if (isSamsungProfile(f)) {
@@ -157,13 +157,14 @@ object ProfileRules {
         if (v.startsWith("0x") || v.startsWith("0X") ||
             Character.isDigit(v[0]) || v[0] == '-'
         ) {
-            return parse(v) != 0L
+            val parsed = parse(v) ?: return false
+            return parsed != 0L
         }
         return true
     }
 
-    private fun parse(value: String?): Long {
-        if (value == null) return -1L
+    private fun parse(value: String?): Long? {
+        if (value == null) return null
         val v = value.trim()
         return try {
             if (v.startsWith("0x") || v.startsWith("0X")) {
@@ -174,11 +175,11 @@ object ProfileRules {
                 java.lang.Long.parseUnsignedLong(v)
             }
         } catch (e: NumberFormatException) {
-            -1L
+            null
         }
     }
 
-    private fun isPositive(value: String?): Boolean = parse(value) > 0L
+    private fun isPositive(value: String?): Boolean = (parse(value) ?: -1L) > 0L
 
     fun isSamsungProfile(fields: Map<String, String>): Boolean = fields["samsung_mode"] == "1"
 

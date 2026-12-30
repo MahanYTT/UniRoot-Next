@@ -148,12 +148,20 @@ object KsudNextProfiles {
      * SÉLECTIONNE — il apparaît immédiatement dans le sélecteur de l'accueil.
      */
     fun addDynamic(context: Context, id: String, bytes: ByteArray, note: String) {
-        val f = File(dynamicDir(context), id)
+        val safeId = id.trim()
+        require(safeId.matches(Regex("^[A-Za-z0-9._-]+$")) && !safeId.startsWith(".")) {
+            "Invalid dynamic profile id: $id"
+        }
+        val dir = dynamicDir(context)
+        val f = File(dir, safeId)
+        require(f.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+            "Unsafe dynamic profile path"
+        }
         val tmp = File(f.path + ".tmp")
         tmp.writeBytes(bytes)
-        if (!tmp.renameTo(f)) { tmp.delete(); throw IllegalStateException("rename $id") }
-        sidecar(context, id).writeText(note)
-        setSelected(context, id)
+        if (!tmp.renameTo(f)) { tmp.delete(); throw IllegalStateException("rename $safeId") }
+        sidecar(context, safeId).writeText(note)
+        setSelected(context, safeId)
     }
 
     /** Point d'entrée Java (DFBridge). */

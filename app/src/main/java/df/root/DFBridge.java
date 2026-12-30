@@ -139,42 +139,57 @@ public final class DFBridge {
             }
 
             IpSecManager ipsec = (IpSecManager) context.getSystemService(Context.IPSEC_SERVICE);
+            if (ipsec == null) {
+                reporter.report("ERROR: IpSecManager unavailable\n");
+                return -1;
+            }
 
-            IpSecManager.UdpEncapsulationSocket encapSock = ipsec.openUdpEncapsulationSocket();
-            int encapPort = encapSock.getPort();
-            reporter.report("encap port: " + encapPort + "\n");
+            IpSecManager.UdpEncapsulationSocket encapSock = null;
+            IpSecManager.SecurityParameterIndex spiObj = null;
+            IpSecTransform transform = null;
+            try {
+                encapSock = ipsec.openUdpEncapsulationSocket();
+                int encapPort = encapSock.getPort();
+                reporter.report("encap port: " + encapPort + "\n");
 
-            InetAddress loopback = InetAddress.getByName("127.0.0.1");
-            IpSecManager.SecurityParameterIndex spiObj = ipsec.allocateSecurityParameterIndex(loopback);
-            int spiVal = spiObj.getSpi();
-            reporter.report("spi: 0x" + Integer.toHexString(spiVal) + "\n");
+                InetAddress loopback = InetAddress.getByName("127.0.0.1");
+                spiObj = ipsec.allocateSecurityParameterIndex(loopback);
+                int spiVal = spiObj.getSpi();
+                reporter.report("spi: 0x" + Integer.toHexString(spiVal) + "\n");
 
-            SecureRandom rng = new SecureRandom();
-            byte[] aesKey = new byte[32]; rng.nextBytes(aesKey);
-            byte[] hmacKey = new byte[32]; rng.nextBytes(hmacKey);
+                SecureRandom rng = new SecureRandom();
+                byte[] aesKey = new byte[32]; rng.nextBytes(aesKey);
+                byte[] hmacKey = new byte[32]; rng.nextBytes(hmacKey);
 
-            IpSecAlgorithm enc = new IpSecAlgorithm(IpSecAlgorithm.CRYPT_AES_CBC, aesKey);
+                IpSecAlgorithm enc = new IpSecAlgorithm(IpSecAlgorithm.CRYPT_AES_CBC, aesKey);
 
-            DatagramSocket senderSock = new DatagramSocket();
-            int senderPort = senderSock.getLocalPort();
-            senderSock.close();
+                int senderPort;
+                try (DatagramSocket senderSock = new DatagramSocket()) {
+                    senderPort = senderSock.getLocalPort();
+                }
 
-            IpSecTransform transform = new IpSecTransform.Builder(context)
-                    .setEncryption(enc)
-                    .setIpv4Encapsulation(encapSock, senderPort)
-                    .buildTransportModeTransform(loopback, spiObj);
+                transform = new IpSecTransform.Builder(context)
+                        .setEncryption(enc)
+                        .setIpv4Encapsulation(encapSock, senderPort)
+                        .buildTransportModeTransform(loopback, spiObj);
 
-            stageKsud(context, next, softReboot, reporter, null);
+                stageKsud(context, next, softReboot, reporter, null);
 
-            // The Next ksud CLI rejects --soft-reboot: soft-reboot is handled inside
-            // the staged Next ksud binary itself (late-load -> emulated_soft_reboot).
-            boolean sb = next ? false : softReboot;
-            int rc = invokeNativeEngine(context, next, reporter, encapPort, spiVal, aesKey, hmacKey, 128 / 8, senderPort, sb);
-
-            transform.close();
-            spiObj.close();
-            encapSock.close();
-            return rc;
+                // The Next ksud CLI rejects --soft-reboot: soft-reboot is handled inside
+                // the staged Next ksud binary itself (late-load -> emulated_soft_reboot).
+                boolean sb = next ? false : softReboot;
+                return invokeNativeEngine(context, next, reporter, encapPort, spiVal, aesKey, hmacKey, 128 / 8, senderPort, sb);
+            } finally {
+                if (transform != null) {
+                    try { transform.close(); } catch (Exception ignored) {}
+                }
+                if (spiObj != null) {
+                    try { spiObj.close(); } catch (Exception ignored) {}
+                }
+                if (encapSock != null) {
+                    try { encapSock.close(); } catch (Exception ignored) {}
+                }
+            }
         } catch (Exception e) {
             reporter.report("\nexception: " + e + "\n");
             return -1;

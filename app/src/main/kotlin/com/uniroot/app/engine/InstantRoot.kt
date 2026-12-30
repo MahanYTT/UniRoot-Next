@@ -131,8 +131,10 @@ class InstantRoot(private val context: Context, private val log: (String) -> Uni
                 val dest = File(ext, asset.substringAfterLast('/'))
                 context.assets.open(asset).use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
             }
-            val rc = su("cp ${File(ext, "df_installer.apk").absolutePath} $TMP_INSTALLER" +
-                " && cp ${File(ext, "df_reroot.apk").absolutePath} $TMP_REROOT" +
+            val installerSrc = ShizukuShell.shellQuote(File(ext, "df_installer.apk").absolutePath)
+            val rerootSrc = ShizukuShell.shellQuote(File(ext, "df_reroot.apk").absolutePath)
+            val rc = su("cp $installerSrc $TMP_INSTALLER" +
+                " && cp $rerootSrc $TMP_REROOT" +
                 " && chmod 644 $TMP_INSTALLER $TMP_REROOT", timeoutSec = 30)?.first
             if (rc != 0) { log("[InstantRoot] could not stage APKs to /data/local/tmp"); return false }
             record("[InstantRoot] Helper APKs staged")
@@ -251,11 +253,13 @@ class InstantRoot(private val context: Context, private val log: (String) -> Uni
         }
         val tmpWrapper = File(context.getExternalFilesDir(null), "dfreroot-wrapper.sh")
         runCatching { tmpWrapper.writeBytes(wrapperAsset) }
+        val qKsud = ShizukuShell.shellQuote(ksudPath)
+        val qWrapper = ShizukuShell.shellQuote(tmpWrapper.absolutePath)
         val (rc, out) = su(
-            "/system/bin/cp '$ksudPath' /data/local/tmp/$persistentName" +
+            "/system/bin/cp $qKsud /data/local/tmp/$persistentName" +
                 " && /system/bin/chmod 755 /data/local/tmp/$persistentName" +
                 " && echo '$flavorTag' > /data/local/tmp/dfreroot-flavor" +
-                " && /system/bin/cp '${tmpWrapper.absolutePath}' /data/system/dfreroot-ksud" +
+                " && /system/bin/cp $qWrapper /data/system/dfreroot-ksud" +
                 " && /system/bin/chown root:root /data/system/dfreroot-ksud" +
                 " && /system/bin/chmod 755 /data/system/dfreroot-ksud" +
                 " && echo KSUD_STAGED",

@@ -124,6 +124,11 @@ internal object DfBootRunner {
                     if (File("/dev/df").exists()) {
                         NewMethodBootReceiver.markBootSucceeded(appContext)
                         bootLog(appContext, "hooked between attempts — done")
+                        if (next) {
+                            DfEngine.finishNextPostRoot(softReboot, isCancelled) { msg ->
+                                bootLog(appContext, msg.trim())
+                            }
+                        }
                         return true
                     }
                 }

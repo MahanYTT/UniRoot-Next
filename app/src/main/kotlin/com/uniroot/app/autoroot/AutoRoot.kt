@@ -5,10 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.content.BroadcastReceiver
-import android.content.IntentFilter
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings as AndroidSettings
@@ -20,14 +27,16 @@ import android.widget.Toast
 import com.uniroot.app.R
 import com.uniroot.app.engine.InstantRoot
 import com.uniroot.app.engine.RootEngine
+import com.uniroot.app.newmethod.NewMethodBootReceiver
+import com.uniroot.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Auto-root on boot: BOOT_COMPLETED -> foreground service -> re-run the last
@@ -55,7 +64,7 @@ class AutoRootReceiver : BroadcastReceiver() {
         // to install the system-UID helper (su is still alive then).
         val stage = prefs.getString("instant_root_setup_stage", "") ?: ""
         if (stage == RootEngine.INSTANT_STAGE_INJECTED || stage == RootEngine.INSTANT_STAGE_QUIET) {
-            runCatching { context.startForegroundService(Intent(context, AutoRootService::class.java)) }
+            AutoRootService.postInstantRootTapNotification(context)
             return
         }
         // Legacy auto-root is only for the Legacy profiles path; DirtyFrag has
@@ -69,13 +78,9 @@ class AutoRootReceiver : BroadcastReceiver() {
         if (!prefs.getBoolean("auto_root_on_boot", false)) return
         if (prefs.getString("last_run_profile", null) == null) return
         if (prefs.getString("profiles_json", null) == null) return
-        val bootCount = runCatching {
-            AndroidSettings.Global.getInt(context.contentResolver, AndroidSettings.Global.BOOT_COUNT, 0)
-        }.getOrDefault(0)
-        if (prefs.getInt("auto_root_boot_count", -1) == bootCount) return
+        if (AutoRootService.alreadyRanThisBoot(context)) return
 
-        val service = Intent(context, AutoRootService::class.java)
-        runCatching { context.startForegroundService(service) }
+        AutoRootService.startOrSchedule(context)
     }
 }
 
@@ -84,6 +89,7 @@ class AutoRootService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var engine: RootEngine
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var latestStartId = -1
 
     /** Toast from any thread (posted to the main looper). */
     private fun toast(text: String, long: Boolean = true) {
@@ -94,27 +100,19 @@ class AutoRootService : Service() {
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         if (intent?.action == ACTION_STOP) {
             stopRequested = true
             hideOverlay()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            runCatching { stopSelf(startId) }
             return START_NOT_STICKY
         }
-        stopRequested = false
-        // Settle phase: the user CAN touch the phone — one guiding toast only.
-        // Instant-root paths get their own wording (the 1-minute exploit
-        // warning only makes sense for the auto-root exploit rerun).
         val prefsEarly = getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
         val earlyStage = prefsEarly.getString("instant_root_setup_stage", "") ?: ""
         val earlyInstant = prefsEarly.getBoolean("instant_root_enabled", false) ||
             earlyStage == RootEngine.INSTANT_STAGE_INJECTED || earlyStage == RootEngine.INSTANT_STAGE_QUIET
-        if (!earlyInstant) {
-            toast(getString(R.string.autoroot_start_toast), long = true)
-        }
         ensureChannel()
-        // Brand the mandatory foreground notification per mode: the user must
-        // never see "Auto-root" wording while instant root is the active one.
         val preparingText =
             if (earlyInstant) getString(R.string.instant_root_preparing)
             else getString(R.string.autoroot_preparing)
@@ -124,58 +122,63 @@ class AutoRootService : Service() {
             .setContentText(preparingText)
             .setOngoing(true)
             .build()
-        runCatching { startForeground(NOTIF_ID, startNotif) }
+        val fgStarted = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIF_ID, startNotif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+            } else {
+                startForeground(NOTIF_ID, startNotif)
+            }
+            true
+        }.getOrDefault(false)
+        if (!fgStarted) {
+            if (!running.get()) {
+                AutoRootJobService.schedule(applicationContext)
+                runCatching { stopSelf(startId) }
+            }
+            return START_NOT_STICKY
+        }
+        if (!running.compareAndSet(false, true)) {
+            return START_NOT_STICKY
+        }
+        stopRequested = false
+        if (!earlyInstant) {
+            toast(getString(R.string.autoroot_start_toast), long = true)
+        }
         scope.launch {
-            // ---- Instant root finish-setup: NO auto installer at boot. The
-            // user opens UniRoot, the landing popup offers the install
-            // (checkInstantRootLanding -> native installer). Only a pointer
-            // notification is posted so the step is not forgotten.
-            val prefs = getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
-            val stage = prefs.getString("instant_root_setup_stage", "") ?: ""
-            if (stage == RootEngine.INSTANT_STAGE_INJECTED || stage == RootEngine.INSTANT_STAGE_QUIET) {
-                postInstantRootTapNotification()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return@launch
-            }
+            var keepDetached = false
+            try {
+                // Instant root finish-setup: post a tap-through pointer notification.
+                val prefs = getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+                val stage = prefs.getString("instant_root_setup_stage", "") ?: ""
+                if (stage == RootEngine.INSTANT_STAGE_INJECTED || stage == RootEngine.INSTANT_STAGE_QUIET) {
+                    postInstantRootTapNotification(this@AutoRootService)
+                    return@launch
+                }
 
-            // Instant root: DFReroot owns the boot re-root. UniRoot only
-            // watches and confirms — it must NOT run the exploit on top.
-            // Branch BEFORE the heavy engine init: the "will start" feedback
-            // (toast + notification) must land immediately, not after init.
-            if (prefs.getBoolean("instant_root_enabled", false)) {
-                // Root is not up yet — grant attempt fails fast, retried the
-                // moment su works inside the watch loop.
-                runCatching { InstantRoot(applicationContext).ensureNotificationPermission() }
-                toast(getString(R.string.instant_root_will_start))
-                watchInstantRoot()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return@launch
-            }
+                if (prefs.getBoolean("instant_root_enabled", false)) {
+                    runCatching { InstantRoot(applicationContext).ensureNotificationPermission() }
+                    toast(getString(R.string.instant_root_will_start))
+                    watchInstantRoot()
+                    return@launch
+                }
 
-            engine = RootEngine(applicationContext)
-            // Heavy init (profiles, asset refresh, MD5s) on IO — never the main thread.
-            runCatching { engine.initialize() }
-            val profileName = engine.lastRunProfile()
-            val profile = engine.profileByName(profileName)
-            if (profile == null) { stopSelf(); return@launch }
+                engine = RootEngine(applicationContext)
+                runCatching { engine.initialize() }
+                val profileName = engine.lastRunProfile()
+                val profile = engine.profileByName(profileName) ?: return@launch
 
-            // Once-per-boot guard (recorded BEFORE running so a crash also counts).
-            val bootCount = runCatching {
-                AndroidSettings.Global.getInt(contentResolver, AndroidSettings.Global.BOOT_COUNT, 0)
-            }.getOrDefault(0)
-            if (engine.autoRootBootCount() == bootCount) { stopSelf(); return@launch }
-            engine.setAutoRootBootCount(bootCount)
+                // Once-per-boot guard using kernel boot_id (constant across soft reboots).
+                if (alreadyRanThisBoot(applicationContext)) return@launch
+                markRanThisBoot(applicationContext)
 
                 val needsShizuku = RootEngine.profileNeedsShizuku(profile.name) || profile.useShizuku
-            var status = "Crash"
-            try {
+                var status = "Crash"
+                keepDetached = true
                 updateLive(8, getString(R.string.autoroot_settling))
-                // Let the system finish booting (selinux loads, vendors up, slab
-                // state sane). The payload itself waits for an allocator quiet
-                // window — starting later lets it find one immediately.
-                if (!waitWithCancel(90_000L)) { stopSelf(); return@launch }
+                if (!waitWithCancel(90_000L)) {
+                    keepDetached = false
+                    return@launch
+                }
 
                 if (needsShizuku) {
                     updateLive(12, getString(R.string.autoroot_waiting_shizuku))
@@ -189,9 +192,6 @@ class AutoRootService : Service() {
                     }
                 }
 
-                // Flavor guard: only block when a DIFFERENT flavor's module is
-                // already loaded (switching then would contaminate the boot).
-                // A phone with NO root at boot always runs normally.
                 if (engine.ksuModuleLoaded()) {
                     val loaded = engine.loadedKsuFlavor()
                     if (loaded != null && loaded != profile.flavor) {
@@ -201,12 +201,11 @@ class AutoRootService : Service() {
                     }
                 }
 
-                // Exploit is launching: from here on the phone must NOT be touched.
                 showOverlay(getString(R.string.autoroot_overlay_running))
                 toast(getString(R.string.autoroot_dont_touch_until_done))
                 launch {
                     delay(8_000L)
-                    toast(getString(R.string.autoroot_take_2min))
+                    if (!stopRequested) toast(getString(R.string.autoroot_take_2min))
                 }
                 updateLive(20, getString(R.string.autoroot_running, profile.name))
                 engine.clearLogs()
@@ -236,11 +235,31 @@ class AutoRootService : Service() {
                 postResult("Auto-root error: ${e.message}", success = false)
             } finally {
                 hideOverlay()
-                stopForeground(STOP_FOREGROUND_DETACH)
-                stopSelf()
+                running.set(false)
+                runCatching {
+                    stopForeground(if (keepDetached) STOP_FOREGROUND_DETACH else STOP_FOREGROUND_REMOVE)
+                }
+                runCatching {
+                    if (latestStartId >= 0) stopSelf(latestStartId) else stopSelf()
+                }
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        handleTimeout(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleTimeout(startId)
+    }
+
+    private fun handleTimeout(startId: Int) {
+        stopRequested = true
+        hideOverlay()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching { stopSelf(maxOf(startId, latestStartId)) }
     }
 
     /**
@@ -286,61 +305,21 @@ class AutoRootService : Service() {
         postResult(getString(R.string.instant_root_watch_failed), success = false)
     }
 
-    /**
-     * Setup not finished after the soft reboot: the helper installs via
-     * Android's own dialog inside UniRoot — post a tap-through notification.
-     */
-    private fun postInstantRootTapNotification() {
-        runCatching {
-            val manager = getSystemService(NotificationManager::class.java)
-            ensureChannel()
-            val builder = Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(getString(R.string.instant_root_finish_title))
-                .setContentText(getString(R.string.instant_root_fallback))
-                .setAutoCancel(true)
-            packageManager.getLaunchIntentForPackage(packageName)?.let { open ->
-                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                builder.setContentIntent(
-                    PendingIntent.getActivity(
-                        this, 2, open,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    )
-                )
-            }
-            manager.notify(RESULT_NOTIF_ID, builder.build())
-        }
-    }
-
-    /**
-     * Boot-scoped notification (id 43): toasts from a boot-started service can
-     * be suppressed/queued on recent Android; a notification is always shown
-     * and stays in the shade until tapped.
-     */
     private fun notifyBoot(text: String) = runCatching {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Auto-root", NotificationManager.IMPORTANCE_DEFAULT))
-        }
-        val open = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+        ensureChannel(this)
+        val manager = getSystemService(NotificationManager::class.java) ?: return@runCatching
+        val open = selfLaunchIntent(this)
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("UniRoot Next — Instant Root")
             .setContentText(text)
             .setAutoCancel(true)
-            .apply {
-                open?.let {
-                    setContentIntent(
-                        PendingIntent.getActivity(
-                            this@AutoRootService, 4, it,
-                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                        )
-                    )
-                }
-            }
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this@AutoRootService, 4, open,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .build()
         manager.notify(BOOT_NOTIF_ID, n)
     }.getOrDefault(Unit)
@@ -412,21 +391,7 @@ class AutoRootService : Service() {
      * THE single notification: foreground service + promoted live activity
      * (Android 16 ProgressStyle -> Samsung Now Bar) + Stop action.
      */
-    private fun ensureChannel() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val existing = manager.getNotificationChannel(CHANNEL)
-        when {
-            existing == null -> manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Auto-root", NotificationManager.IMPORTANCE_DEFAULT))
-            // Channels are immutable: an old LOW-importance channel must be
-            // deleted and recreated or the boot notifications stay silent.
-            existing.importance < NotificationManager.IMPORTANCE_DEFAULT -> {
-                manager.deleteNotificationChannel(CHANNEL)
-                manager.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "Auto-root", NotificationManager.IMPORTANCE_DEFAULT))
-            }
-        }
-    }
+    private fun ensureChannel() = ensureChannel(this)
 
     private fun postLive(progress: Int, text: String, withStop: Boolean) = runCatching {
         ensureChannel()
@@ -484,10 +449,15 @@ class AutoRootService : Service() {
             // (recorded at root time) — never the other one.
             val next = getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
                 .getString("loaded_flavor", "kernelsu_next") == "kernelsu_next"
-            val pkg = if (next) "com.rifsxd.ksunext" else "me.weishu.kernelsu"
-            packageManager.getLaunchIntentForPackage(pkg)?.let { launch ->
+            val candidates = if (next) listOf("com.rifsxd.ksunext", "com.rifsxd.ksunext.debug")
+            else listOf("me.weishu.kernelsu", "me.weishu.kernelsu.pr")
+            val launch = candidates.firstNotNullOfOrNull { pkg ->
+                packageManager.getLaunchIntentForPackage(pkg)
+            }
+            launch?.let { intent ->
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 val pi = PendingIntent.getActivity(
-                    this, 1, launch,
+                    this, 1, intent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 builder.addAction(
@@ -503,6 +473,9 @@ class AutoRootService : Service() {
     }.getOrDefault(Unit)
 
     override fun onDestroy() {
+        stopRequested = true
+        hideOverlay()
+        running.set(false)
         scope.cancel()
         super.onDestroy()
     }
@@ -512,8 +485,150 @@ class AutoRootService : Service() {
         private const val NOTIF_ID = 41
         private const val RESULT_NOTIF_ID = 42
         private const val BOOT_NOTIF_ID = 43
+        private const val PREF_LAST_BOOT_ID = "auto_root_boot_id"
         const val ACTION_STOP = "com.uniroot.app.autoroot.STOP"
         @Volatile var stopRequested = false
+        internal val running = AtomicBoolean(false)
+
+        fun selfLaunchIntent(context: Context): Intent =
+            (context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent(context, MainActivity::class.java))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        fun ensureChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val existing = manager.getNotificationChannel(CHANNEL)
+            when {
+                existing == null -> manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Auto-root", NotificationManager.IMPORTANCE_DEFAULT),
+                )
+                existing.importance < NotificationManager.IMPORTANCE_DEFAULT -> {
+                    manager.deleteNotificationChannel(CHANNEL)
+                    manager.createNotificationChannel(
+                        NotificationChannel(CHANNEL, "Auto-root", NotificationManager.IMPORTANCE_DEFAULT),
+                    )
+                }
+            }
+        }
+
+        fun postInstantRootTapNotification(context: Context) {
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                ensureChannel(context)
+                val open = selfLaunchIntent(context)
+                val builder = Notification.Builder(context, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(context.getString(R.string.instant_root_finish_title))
+                    .setContentText(context.getString(R.string.instant_root_fallback))
+                    .setAutoCancel(true)
+                    .setContentIntent(
+                        PendingIntent.getActivity(
+                            context, 2, open,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
+                manager.notify(RESULT_NOTIF_ID, builder.build())
+            }
+        }
+
+        fun alreadyRanThisBoot(context: Context): Boolean {
+            val prefs = context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+            val bootId = NewMethodBootReceiver.currentBootId()
+            if (bootId != null) {
+                return prefs.getString(PREF_LAST_BOOT_ID, null) == bootId
+            }
+            val bootCount = runCatching {
+                AndroidSettings.Global.getInt(context.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1)
+            }.getOrDefault(-1)
+            return bootCount >= 0 && prefs.getInt("auto_root_boot_count", -1) == bootCount
+        }
+
+        fun markRanThisBoot(context: Context) {
+            val prefs = context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+            val bootId = NewMethodBootReceiver.currentBootId()
+            val bootCount = runCatching {
+                AndroidSettings.Global.getInt(context.contentResolver, AndroidSettings.Global.BOOT_COUNT, -1)
+            }.getOrDefault(-1)
+            prefs.edit().apply {
+                if (bootId != null) putString(PREF_LAST_BOOT_ID, bootId)
+                if (bootCount >= 0) putInt("auto_root_boot_count", bootCount)
+            }.commit()
+        }
+
+        fun startOrSchedule(context: Context) {
+            try {
+                context.startForegroundService(Intent(context, AutoRootService::class.java))
+            } catch (_: Throwable) {
+                AutoRootJobService.schedule(context)
+            }
+        }
+    }
+}
+
+/** JobScheduler fallback when Android 15+ blocks boot-time foreground service startup. */
+class AutoRootJobService : JobService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        if (!AutoRootService.running.compareAndSet(false, true)) return false
+        AutoRootService.stopRequested = false
+        scope.launch {
+            try {
+                val engine = RootEngine(applicationContext)
+                runCatching { engine.initialize() }
+                val profile = engine.profileByName(engine.lastRunProfile()) ?: return@launch
+                if (AutoRootService.alreadyRanThisBoot(applicationContext)) return@launch
+                AutoRootService.markRanThisBoot(applicationContext)
+                val needsShizuku = RootEngine.profileNeedsShizuku(profile.name) || profile.useShizuku
+                delay(90_000L)
+                if (AutoRootService.stopRequested) return@launch
+                if (needsShizuku) {
+                    val deadline = System.currentTimeMillis() + 5 * 60_000L
+                    var ready = false
+                    while (System.currentTimeMillis() < deadline && !AutoRootService.stopRequested) {
+                        if (Shizuku.pingBinder() && engine.shizukuPermissionGranted()) {
+                            ready = true
+                            break
+                        }
+                        delay(5_000L)
+                    }
+                    if (!ready) return@launch
+                }
+                if (engine.ksuModuleLoaded()) {
+                    val loaded = engine.loadedKsuFlavor()
+                    if (loaded != null && loaded != profile.flavor) return@launch
+                }
+                engine.clearLogs()
+                engine.runExecutionPipeline(profile, needsShizuku)
+            } finally {
+                AutoRootService.running.set(false)
+                runCatching { jobFinished(params, false) }
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        AutoRootService.stopRequested = true
+        scope.cancel()
+        AutoRootService.running.set(false)
+        return false
+    }
+
+    companion object {
+        private const val JOB_ID = 1041
+
+        fun schedule(context: Context) {
+            val js = context.getSystemService(JobScheduler::class.java) ?: return
+            val cm = ComponentName(context, AutoRootJobService::class.java)
+            val expedited = JobInfo.Builder(JOB_ID, cm).setExpedited(true).build()
+            if (runCatching { js.schedule(expedited) == JobScheduler.RESULT_SUCCESS }.getOrDefault(false)) {
+                return
+            }
+            val fallback = JobInfo.Builder(JOB_ID, cm).setOverrideDeadline(0L).build()
+            runCatching { js.schedule(fallback) }
+        }
     }
 }
 
@@ -538,14 +653,27 @@ class InstallStatusReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { if (confirm != null) context.startActivity(confirm) }
+                val started = confirm != null && runCatching { context.startActivity(confirm) }.isSuccess
+                if (!started) {
+                    AutoRootService.postInstantRootTapNotification(context)
+                }
             }
             android.content.pm.PackageInstaller.STATUS_SUCCESS -> {
-                context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
-                    .edit()
+                val prefs = context.getSharedPreferences("uniroot_prefs", Context.MODE_PRIVATE)
+                prefs.edit()
                     .putString("instant_root_setup_stage", "")
                     .putBoolean("instant_root_enabled", true)
                     .apply()
+                val method = prefs.getString("exploit_method", null)
+                if (method != "wacom" && method != "timer") {
+                    runCatching {
+                        context.packageManager.setComponentEnabledSetting(
+                            ComponentName(context, NewMethodBootReceiver::class.java),
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP,
+                        )
+                    }
+                }
                 Toast.makeText(
                     context,
                     context.getString(R.string.instant_root_install_ready),

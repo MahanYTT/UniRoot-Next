@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.system.Os
 import android.system.OsConstants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -480,8 +481,10 @@ object TimerEngine {
                 onLog("CLEAN_OK")
             }
             ok
-        } catch (t: Throwable) {
-            onLog("[!] Clean failed: ${t.message ?: t.javaClass.simpleName}")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            onLog("[!] Clean failed: ${e.message ?: e.javaClass.simpleName}")
             false
         }
     }
@@ -664,8 +667,10 @@ object TimerEngine {
                 confCount = confCount,
                 samsungKsudStaged = ksudStaged,
             )
-        } catch (t: Throwable) {
-            val msg = "timer deploy failed: ${t.message ?: t.javaClass.simpleName}"
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val msg = "timer deploy failed: ${e.message ?: e.javaClass.simpleName}"
             onLog("[!] $msg")
             return TimerDeployResult(false, msg)
         }
@@ -1038,7 +1043,7 @@ object TimerEngine {
             KsuLoadResult(loaded, failure, lastLog, replant)
 
         while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(1000)
+            delay(1_000L)
             val now = System.currentTimeMillis()
             val text = readLog()
             lastLog = text
@@ -1115,11 +1120,13 @@ object TimerEngine {
                 "start failed: ${out.text.trim().ifEmpty { "rc=${out.rc}" }}"
             } else {
                 // Give the detached stage time to record its pid / refuse early.
-                Thread.sleep(2000)
+                delay(2_000L)
                 null
             }
-        } catch (t: Throwable) {
-            "start failed: ${t.message ?: t.javaClass.simpleName}"
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            "start failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
@@ -1144,7 +1151,7 @@ object TimerEngine {
     private suspend fun ksuActive(): Boolean {
         for (i in 0 until 10) {
             if (suActiveOnce()) return true
-            Thread.sleep(1000)
+            delay(1_000L)
         }
         return false
     }
@@ -1270,11 +1277,7 @@ object TimerEngine {
             5_000L,
         )
         for (i in 0 until 12) {
-            try {
-                Thread.sleep(1000)
-            } catch (_: InterruptedException) {
-                break
-            }
+            delay(1_000L)
             ShizukuShell.run("/system/bin/su -c 'setenforce 0' >/dev/null 2>&1", 8_000L)
             state = ShizukuShell.run("getenforce 2>/dev/null", 5_000L).text.trim().ifEmpty { "unknown" }
             ShizukuShell.run(
@@ -1374,11 +1377,7 @@ object TimerEngine {
         for (i in 0 until 40) {
             val now = probeBootState()
             if (now != before && !now.startsWith("error")) return "soft restart started"
-            try {
-                Thread.sleep(250)
-            } catch (_: InterruptedException) {
-                break
-            }
+            delay(250L)
         }
         return "soft restart command sent (see $SOFT_RESTART_LOG)"
     }

@@ -1,5 +1,6 @@
 package com.uniroot.app.ui
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -67,8 +69,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -293,7 +299,7 @@ private fun AppUpdateHomeBanner(
                 }
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
                         .clickable { actions.onDismissAppUpdateBanner(release.tag) },
                     contentAlignment = Alignment.Center,
@@ -375,8 +381,8 @@ private fun HeroStatusCard(
     val methodTag = when (state.method) {
         ExploitMethod.DirtyFrag -> "DirtyFrag · ${state.telemetry.kmi ?: "Non-GKI"}"
         ExploitMethod.Legacy -> state.selectedProfileName ?: "Old Exploit"
-        ExploitMethod.Wacom -> "Wacom HID · 99491"
-        ExploitMethod.Timer -> "Timer · 98260"
+        ExploitMethod.Wacom -> "Wacom HID · Beta"
+        ExploitMethod.Timer -> "Timer · Beta"
     }
 
     Box(
@@ -677,12 +683,17 @@ private fun DeviceTelemetryCard(
                         },
                         containerColor = MiuixTheme.colorScheme.surfaceVariant,
                     )
-                    val activeMgr = t.managerForFlavor(state.ksuNextMode) ?: t.installedManagers.firstOrNull()
+                    val managerChipValue = if (state.method.needsShizuku) {
+                        state.selectedManager()?.let { "${it.label} ${it.versionName}".trim() }
+                    } else {
+                        val activeMgr = t.managerForFlavor(state.ksuNextMode) ?: t.installedManagers.firstOrNull()
+                        activeMgr?.let { "${if (it.isNext) "Next" else "Classic"} ${it.versionName}" }
+                    }
                     UniCompatChip(
                         label = "Manager",
-                        value = activeMgr?.let { "${if (it.isNext) "Next" else "Classic"} ${it.versionName}" } ?: "Missing",
-                        accentColor = if (activeMgr != null) u.emerald else u.amber,
-                        containerColor = if (activeMgr != null) u.emeraldContainer else u.amberContainer,
+                        value = managerChipValue ?: "Missing",
+                        accentColor = if (managerChipValue != null) u.emerald else u.amber,
+                        containerColor = if (managerChipValue != null) u.emeraldContainer else u.amberContainer,
                     )
                 }
             }
@@ -882,7 +893,7 @@ private fun ControlDeckCard(
                 ) {
                     MethodChoiceTile(
                         title = "DirtyFrag",
-                        subtitle = "Fast · New",
+                        subtitle = stringResource(R.string.method_dirtyfrag_subtitle),
                         selected = state.method == ExploitMethod.DirtyFrag,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.DirtyFrag) },
@@ -890,7 +901,7 @@ private fun ControlDeckCard(
                     )
                     MethodChoiceTile(
                         title = "Legacy",
-                        subtitle = "Old Exploit",
+                        subtitle = stringResource(R.string.method_legacy_subtitle),
                         selected = state.method == ExploitMethod.Legacy,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.Legacy) },
@@ -903,7 +914,7 @@ private fun ControlDeckCard(
                 ) {
                     MethodChoiceTile(
                         title = "Wacom HID",
-                        subtitle = "Beta · CVE-2026-99491",
+                        subtitle = stringResource(R.string.method_wacom_subtitle),
                         selected = state.method == ExploitMethod.Wacom,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.Wacom) },
@@ -911,7 +922,7 @@ private fun ControlDeckCard(
                     )
                     MethodChoiceTile(
                         title = "Timer",
-                        subtitle = "Beta · CVE-2026-98260",
+                        subtitle = stringResource(R.string.method_timer_subtitle),
                         selected = state.method == ExploitMethod.Timer,
                         enabled = !state.running,
                         onClick = { actions.onRootMethodChanged(ExploitMethod.Timer) },
@@ -971,7 +982,8 @@ private fun MethodChoiceTile(
             .clip(RoundedCornerShape(12.dp))
             .background(container)
             .border(if (selected) 1.2.dp else 0.75.dp, borderColor, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { this.selected = selected }
+            .clickable(enabled = enabled, role = Role.Tab, onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
@@ -1085,12 +1097,18 @@ private fun PrimaryActionBlock(
                     blockedLabel != null -> blockedLabel to Icons.Rounded.WarningAmber
                     else -> stringResource(R.string.action_run) to Icons.Rounded.Bolt
                 }
+                val ctaEnabled = canRun || needsShizukuAction
+                val ctaAction: () -> Unit = if (needsShizukuAction) {
+                    actions::onShizukuPermissionRequest
+                } else {
+                    actions::onRun
+                }
                 UniTactilePrimaryButton(
                     text = label,
-                    onClick = actions::onRun,
-                    enabled = canRun,
+                    onClick = ctaAction,
+                    enabled = ctaEnabled,
                     icon = icon,
-                    containerColor = if (needsShizukuAction || (blockedLabel != null && state.method.needsShizuku)) u.amber else MiuixTheme.colorScheme.primary,
+                    containerColor = if (needsShizukuAction) u.amber else MiuixTheme.colorScheme.primary,
                     contentColor = Color.White,
                     disabledContainerColor = when {
                         isRooted -> u.emeraldContainer
@@ -1850,6 +1868,7 @@ private const val ISSUES_URL = "https://github.com/MahanYTT/UniRoot-Next/issues"
 private fun ExperimentalNoticeCard(backend: String) {
     val u = LocalUniColors.current
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1890,7 +1909,10 @@ private fun ExperimentalNoticeCard(backend: String) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(MiuixTheme.colorScheme.surface)
-                    .clickable { uriHandler.openUri(ISSUES_URL) }
+                    .clickable {
+                        runCatching { uriHandler.openUri(ISSUES_URL) }
+                            .onFailure { Toast.makeText(context, "No browser app available", Toast.LENGTH_SHORT).show() }
+                    }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1963,7 +1985,7 @@ private fun WacomConfigCards(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Stages run.sh, run_99491.sh, s26u_99491, symbol tables, 4 KernelSU modules and 100 profiles to /data/local/tmp/cve98260. Deploy runs automatically before the exploit.",
+                    text = "Stages run.sh, run_99491.sh, s26u_99491, symbol tables, 6 KernelSU modules and ${state.wacomProfiles.size} profiles to /data/local/tmp/cve98260. Deploy runs automatically before the exploit.",
                     fontSize = 11.5.sp,
                     lineHeight = 15.sp,
                     color = MiuixTheme.colorScheme.onSurfaceSecondary,
@@ -2035,7 +2057,7 @@ private fun TimerConfigCards(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        ExperimentalNoticeCard("POSIX CPU timer (CVE-2026-98260)")
+        ExperimentalNoticeCard("POSIX CPU Timer (CVE-2026-98260)")
 
         ShizukuStatusCard(
             state = state,
@@ -2116,14 +2138,32 @@ private fun TimerConfigCards(
             )
         }
 
-        // Manager + options
+        // Options (Timer binary auto-discovers a manager in generic mode and uses
+        // diabl0w/KernelSU in Samsung mode; it does not read Wacom's picker/disable flag.)
         ConfigCard {
-            ManagerPickerRows(
-                state = state,
-                actions = actions,
-                note = "Generic timer late-load discovers a manager's libksud.so automatically, but a supported manager must be installed.",
-            )
-            HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            if (!effectiveSamsung && state.suManagers.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(u.amberContainer)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = "No KernelSU-family manager detected",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = u.onAmberContainer,
+                    )
+                    Text(
+                        text = "Generic timer late-load discovers a manager's libksud.so automatically, but a supported manager must be installed.",
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = u.onAmberContainer,
+                    )
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MiuixTheme.colorScheme.dividerLine)
+            }
             SwitchPreference(
                 checked = state.timerKeepPermissive && !effectiveSamsung,
                 onCheckedChange = actions::onTimerKeepPermissiveChanged,

@@ -32,8 +32,14 @@ class NewMethodBootReceiver : BroadcastReceiver() {
         val storedMethod = prefs.getString("exploit_method", null)
             ?.takeIf { it in setOf("dirtyfrag", "legacy", "wacom", "timer") }
             ?: if (prefs.getBoolean("root_method_new", true)) "dirtyfrag" else "legacy"
-        val instantActive = prefs.getBoolean("instant_root_enabled", false) ||
-            !prefs.getString("instant_root_setup_stage", "").isNullOrEmpty()
+        val setupStage = prefs.getString("instant_root_setup_stage", "") ?: ""
+        if (setupStage == com.uniroot.app.engine.RootEngine.INSTANT_STAGE_INJECTED ||
+            setupStage == com.uniroot.app.engine.RootEngine.INSTANT_STAGE_QUIET
+        ) {
+            Log.i(DfBootRunner.TAG, "boot receiver: instant root helper install pending — skipping DirtyFrag boot")
+            return
+        }
+        val instantActive = prefs.getBoolean("instant_root_enabled", false)
         if (storedMethod == "wacom" || storedMethod == "timer") {
             Log.i(DfBootRunner.TAG, "boot receiver: $storedMethod selected — boot root disabled")
             return

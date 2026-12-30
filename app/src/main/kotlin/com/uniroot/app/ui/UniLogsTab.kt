@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -332,7 +336,8 @@ private fun LiveLogsWorkbench(
                             color = if (selected) u.indigoBorder else u.cardBorder,
                             shape = CircleShape,
                         )
-                        .clickable { filter = f }
+                        .semantics { this.selected = selected }
+                        .clickable(role = Role.Tab) { filter = f }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -501,7 +506,8 @@ private fun RunHistoryList(
         items(runLogs, key = { it.file.name }) { item ->
             val (railColor, pillBg, pillFg, statusLabel) = when (item.status) {
                 "Success" -> Quad(u.emerald, u.emeraldContainer, u.onEmeraldContainer, "Completed")
-                "Reboot" -> Quad(u.sky, u.skyContainer, u.onSkyContainer, "Reboot Required")
+                "Reboot", "Reboot-required" -> Quad(u.sky, u.skyContainer, u.onSkyContainer, "Reboot Required")
+                "Parked" -> Quad(u.amber, u.amberContainer, u.onAmberContainer, "Parked · Reboot")
                 "Crash" -> Quad(u.amber, u.amberContainer, u.onAmberContainer, "Crash")
                 "Running" -> Quad(u.sky, u.skyContainer, u.onSkyContainer, "Running")
                 "Failed-Interrupted" -> Quad(u.amber, u.amberContainer, u.onAmberContainer, "Interrupted")
@@ -619,7 +625,7 @@ private fun RunHistoryList(
                             Spacer(Modifier.weight(1f))
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(u.roseContainer)
                                     .clickable { onRequestDelete(item) },

@@ -3,12 +3,12 @@ package com.uniroot.app.engine
 import android.content.Context
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuBinderWrapper
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -29,6 +29,7 @@ class ShellProcess(private val remote: IRemoteProcess) : Process() {
 
     @Volatile private var stdin: OutputStream? = null
     @Volatile private var stdout: InputStream? = null
+    @Volatile private var stderr: InputStream? = null
 
     @Volatile private var exitCode: Int = 0
     @Volatile private var hasExit: Boolean = false
@@ -60,8 +61,11 @@ class ShellProcess(private val remote: IRemoteProcess) : Process() {
         return ParcelFileDescriptor.AutoCloseInputStream(remote.inputStream).also { stdout = it }
     }
 
-    override fun getErrorStream(): InputStream =
-        ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream)
+    @Synchronized
+    override fun getErrorStream(): InputStream {
+        stderr?.let { return it }
+        return ParcelFileDescriptor.AutoCloseInputStream(remote.errorStream).also { stderr = it }
+    }
 
     fun hasExited(): Boolean = hasExit
 
@@ -138,7 +142,7 @@ object ShizukuShell {
         if (!runCatching { binder.pingBinder() }.getOrDefault(false)) {
             throw IllegalStateException("Shizuku binder is dead")
         }
-        val service = IShizukuService.Stub.asInterface(ShizukuBinderWrapper(binder))
+        val service = IShizukuService.Stub.asInterface(binder)
         val env = baseEnv.toMutableList()
         for ((key, value) in extraEnv) {
             env.removeAll { it.startsWith("$key=") }
@@ -196,9 +200,12 @@ object ShizukuShell {
             errReader.join(2_000L)
             val text = (synchronized(out) { out.toString() } + synchronized(err) { err.toString() }).trimEnd()
             ShellOutput(rc, text)
-        } catch (t: Throwable) {
+        } catch (ce: CancellationException) {
             runCatching { process?.destroy() }
-            ShellOutput(-1, "${t.javaClass.simpleName}: ${t.message ?: ""}")
+            throw ce
+        } catch (e: Exception) {
+            runCatching { process?.destroy() }
+            ShellOutput(-1, "${e.javaClass.simpleName}: ${e.message ?: ""}")
         }
     }
 }
@@ -327,6 +334,22 @@ object ShizukuStage {
         val tmp = "$dst.tmp.${System.nanoTime().toString(16)}"
         var total = 0L
         val process = ShizukuShell.start("cat > ${ShizukuShell.shellQuote(tmp)}")
+        val outDrain = Thread {
+            runCatching {
+                process.inputStream.use { stream ->
+                    val b = ByteArray(4096)
+                    while (stream.read(b) >= 0) { /* drain */ }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val errDrain = Thread {
+            runCatching {
+                process.errorStream.use { stream ->
+                    val b = ByteArray(4096)
+                    while (stream.read(b) >= 0) { /* drain */ }
+                }
+            }
+        }.apply { isDaemon = true; start() }
         try {
             process.outputStream.use { out ->
                 val buffer = ByteArray(65536)
@@ -344,10 +367,17 @@ object ShizukuStage {
             }
             val rc = runCatching { process.exitValue() }.getOrDefault(-1)
             if (rc != 0) throw IllegalStateException("$label cat rc=$rc")
+        } catch (ce: CancellationException) {
+            runCatching { process.destroy() }
+            runCatching { ShizukuShell.run("rm -f ${ShizukuShell.shellQuote(tmp)}", 10_000L) }
+            throw ce
         } catch (t: Throwable) {
             runCatching { process.destroy() }
             runCatching { ShizukuShell.run("rm -f ${ShizukuShell.shellQuote(tmp)}", 10_000L) }
             throw t
+        } finally {
+            outDrain.join(1_000L)
+            errDrain.join(1_000L)
         }
 
         if (expectedBytes >= 0 && total != expectedBytes) {

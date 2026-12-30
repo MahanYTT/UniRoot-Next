@@ -4,12 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class WacomOutcome { ROOTED, PARKED, FAILED }
 
@@ -32,6 +36,7 @@ object WacomEngine {
     private const val ASSET_PROFILES = "$ASSET_ROOT/$PROFILES_DIR"
     private const val GENERIC_SYMS = "99491_ko-syms.txt"
     private const val DEPLOY_PARALLEL = 4
+    private const val RUN_TIMEOUT_MS = 5 * 60 * 1000L
 
     /** Root-level payload files we are allowed to stage (upstream-only files excluded). */
     private val ROOT_ASSETS = listOf(
@@ -239,8 +244,10 @@ object WacomEngine {
 
             log("[+] Deploy complete (${names.size} assets in $WORK)")
             true
-        } catch (t: Throwable) {
-            log("[!] Deploy failed: ${t.message ?: t.javaClass.simpleName}")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            log("[!] Deploy failed: ${e.message ?: e.javaClass.simpleName}")
             false
         }
     }
@@ -344,8 +351,10 @@ object WacomEngine {
     ): WacomRunResult = withContext(Dispatchers.IO) {
         try {
             runInternal(context, manager, profileOverride, disableModules, onLog, onProgress)
-        } catch (t: Throwable) {
-            val msg = "Exploit failed: ${t.message ?: t.javaClass.simpleName}"
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            val msg = "Exploit failed: ${e.message ?: e.javaClass.simpleName}"
             onLog("[!] $msg")
             onProgress(98, "Wacom exploit failed")
             WacomRunResult(WacomOutcome.FAILED, -1, msg)
@@ -464,66 +473,113 @@ object WacomEngine {
             }
         }
 
-        try {
-            process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                for (line in lines) {
-                    runLog.append(line).append('\n')
-                    log(line)
-
-                    if (line == "DONE" || line == "ROOT DONE") done = true
-                    if (line == "PARKED=1") parked = true
-                    if (line.startsWith("FAIL=") || line == "ROOT FAIL") failed = true
-                    if (line.contains("KSU_CHAIN_OK") ||
-                        line.contains("su usable") ||
-                        line.contains("userspace already usable") ||
-                        line.contains("su -c id -u = 0") ||
-                        line.contains("GRANT_ROOT ok")
-                    ) {
-                        suReady = true
-                    }
-
-                    when {
-                        done || line == "ROOT DONE" -> {
-                            if (!finalizing) {
-                                finalizing = true
-                                advance(90, "Finalizing…")
-                            }
-                        }
-                        parked -> advance(88, "Waiting for launcher…")
-                        suReady -> advance(82, "Root chain ready…")
-                        line.contains("KSU_CHAIN_HELD") -> advance(80, "Kernel chain held…")
-                        line.contains("module", ignoreCase = true) -> advance(70, "Loading kernel module…")
-                        line.contains("ko-syms") || line.contains("syms", ignoreCase = true) ->
-                            advance(64, "Loading symbols…")
-                        line.contains("profile", ignoreCase = true) -> advance(60, "Selecting profile…")
-                        line.contains("trigger", ignoreCase = true) || line.contains("exec", ignoreCase = true) ->
-                            advance(75, "Triggering Wacom HID bug…")
-                        line.startsWith("[*]") || line.startsWith("[+]") ->
-                            advance(55, "Preparing exploit…")
+        var timedOut = false
+        val lineQueue = LinkedBlockingQueue<String>()
+        val streamDone = AtomicBoolean(false)
+        val readerThread = Thread({
+            try {
+                process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (line in lines) {
+                        lineQueue.offer(line)
                     }
                 }
+            } catch (t: Throwable) {
+                lineQueue.offer("__READ_ERR__:${t.message ?: t.javaClass.simpleName}")
+            } finally {
+                streamDone.set(true)
             }
-        } catch (t: Throwable) {
-            // Never destroy a process that reported PARKED=1: its zombie must stay held.
+        }, "uniroot-wacom-out").apply { isDaemon = true; start() }
+
+        fun handleLine(line: String) {
+            if (line.startsWith("__READ_ERR__:")) {
+                log("[!] Output stream interrupted: ${line.removePrefix("__READ_ERR__:")}")
+                return
+            }
+            runLog.append(line).append('\n')
+            log(line)
+
+            if (line == "DONE" || line == "ROOT DONE") done = true
+            if (line == "PARKED=1") parked = true
+            if (line.startsWith("FAIL=") || line == "ROOT FAIL") failed = true
+            if (line.contains("KSU_CHAIN_OK") ||
+                line.contains("su usable") ||
+                line.contains("userspace already usable") ||
+                line.contains("su -c id -u = 0") ||
+                line.contains("GRANT_ROOT ok")
+            ) {
+                suReady = true
+            }
+
+            when {
+                done || line == "ROOT DONE" -> {
+                    if (!finalizing) {
+                        finalizing = true
+                        advance(90, "Finalizing…")
+                    }
+                }
+                parked -> advance(88, "Waiting for launcher…")
+                suReady -> advance(82, "Root chain ready…")
+                line.contains("KSU_CHAIN_HELD") -> advance(80, "Kernel chain held…")
+                line.contains("module", ignoreCase = true) -> advance(70, "Loading kernel module…")
+                line.contains("ko-syms") || line.contains("syms", ignoreCase = true) ->
+                    advance(64, "Loading symbols…")
+                line.contains("profile", ignoreCase = true) -> advance(60, "Selecting profile…")
+                line.contains("trigger", ignoreCase = true) || line.contains("exec", ignoreCase = true) ->
+                    advance(75, "Triggering Wacom HID bug…")
+                line.startsWith("[*]") || line.startsWith("[+]") ->
+                    advance(55, "Preparing exploit…")
+            }
+        }
+
+        val deadline = System.currentTimeMillis() + RUN_TIMEOUT_MS
+        try {
+            while (true) {
+                val line = lineQueue.poll()
+                if (line != null) {
+                    handleLine(line)
+                    continue
+                }
+                if (streamDone.get() && lineQueue.isEmpty()) break
+                if (System.currentTimeMillis() >= deadline) {
+                    timedOut = true
+                    log("[!] Timed out waiting for run.sh after ${RUN_TIMEOUT_MS / 1000}s")
+                    if (!parked) {
+                        runCatching { process.destroy() }
+                    }
+                    break
+                }
+                delay(100L)
+            }
+            while (true) {
+                val rest = lineQueue.poll() ?: break
+                handleLine(rest)
+            }
+        } catch (ce: CancellationException) {
             if (!parked) {
                 runCatching { process.destroy() }
             }
-            log("[!] Output stream interrupted: ${t.message ?: t.javaClass.simpleName}")
+            throw ce
+        } finally {
+            readerThread.join(1_000L)
         }
 
-        val rc: Int = try {
-            if (process.waitFor(30_000L, TimeUnit.MILLISECONDS)) {
-                runCatching { process.waitFor() }.getOrElse { t ->
-                    log("[!] waitFor failed: ${t.message ?: t.javaClass.simpleName}")
+        val rc: Int = if (timedOut) {
+            -2
+        } else {
+            try {
+                if (process.waitFor(30_000L, TimeUnit.MILLISECONDS)) {
+                    runCatching { process.waitFor() }.getOrElse { t ->
+                        log("[!] waitFor failed: ${t.message ?: t.javaClass.simpleName}")
+                        -1
+                    }
+                } else {
+                    log("[!] Timed out waiting for run.sh to exit after output EOF")
                     -1
                 }
-            } else {
-                log("[!] Timed out waiting for run.sh to exit after output EOF")
+            } catch (t: Throwable) {
+                log("[!] waitFor failed: ${t.message ?: t.javaClass.simpleName}")
                 -1
             }
-        } catch (t: Throwable) {
-            log("[!] waitFor failed: ${t.message ?: t.javaClass.simpleName}")
-            -1
         }
 
         if (done && rc == 0 && !failed) {
@@ -694,8 +750,10 @@ object WacomEngine {
                     onLog("CLEAN_OK")
                 }
                 ok
-            } catch (t: Throwable) {
-                onLog("[!] Clean failed: ${t.message ?: t.javaClass.simpleName}")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                onLog("[!] Clean failed: ${e.message ?: e.javaClass.simpleName}")
                 false
             }
         }

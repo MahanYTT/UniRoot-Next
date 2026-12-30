@@ -5,7 +5,8 @@
 *.profile text eol=lf
 app/src/main/assets/wacom/*.txt text eol=lf
 app/src/main/assets/wacom/99491-profiles/** text eol=lf
-app/src/main/assets/df/ksud-next/* text eol=lf
+app/src/main/assets/df/ksud-next/* binary
+app/src/main/assets/df/ksud-next/*.txt text diff merge eol=lf
 app/src/main/assets/wacom/NOTICE.txt text eol=lf
 app/src/main/assets/timer/NOTICE.txt text eol=lf
 

@@ -129,6 +129,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     private var superuserNeededVisible by mutableStateOf(false)
     private var injectConfirmVisible by mutableStateOf(false)
     private var pendingInstant: InstantRoot? = null
+    private var instantRootPollJob: Job? = null
     private var pendingProfileName by mutableStateOf<String?>(null)
 
     // New Method state & smart ksud updater
@@ -155,11 +156,23 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     private var appDownloadJob: Job? = null
     private var appUpdateGen: Long = 0L
 
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        runOnUiThread { refreshTelemetryAndRoot() }
+    }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        runOnUiThread {
+            shizukuActive = false
+            shizukuPermitted = false
+            timerInfo = null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         engine = RootEngine(applicationContext)
-        engine.initialize()
         Shizuku.addRequestPermissionResultListener(this)
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
 
         val cePrefs = getSharedPreferences("uniroot_prefs", MODE_PRIVATE)
         val dePrefs = createDeviceProtectedStorageContext()
@@ -174,7 +187,6 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         rootMethod = engine.exploitMethod
         newMethod = rootMethod == ExploitMethod.DirtyFrag
         wacomProfileOverride = engine.wacomProfileOverride
-        wacomProfiles = WacomEngine.listProfiles(this)
         timerSamsungMode = engine.timerSamsungMode
         timerForceProfile = engine.timerForceProfile
         timerKeepPermissive = engine.timerKeepPermissive
@@ -182,8 +194,6 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         timerProfileOverride = engine.timerProfileOverride
         disableModules = SuManagers.disableModules(this)
         selectedManagerPackage = SuManagers.savedPackage(this)
-        timerSamsungManagerProblem = TimerEngine.samsungManagerProblem(this)
-        refreshTimerCatalog()
 
         // Ensure DE boot prefs mirror default/active flavor so DfBootService never silently uses Classic.
         if (!dePrefs.contains(NewMethodBootReceiver.PREF_NEXT)) {
@@ -203,27 +213,48 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
             receiverEnabled && !engine.instantRootEnabled
         }
 
-        ksudNextProfiles = KsudNextProfiles.list(this)
-        ksudNextProfileId = KsudNextProfiles.selected(this)?.id ?: ""
-        ksudClassicProfiles = KsudClassicProfiles.list(this)
-        ksudClassicProfileId = KsudClassicProfiles.selected(this)?.id ?: ""
-
         autoCheckAppUpdates = AppUpdater.autoCheckEnabled(this)
         appUpdateBannerDismissedTag = AppUpdater.dismissedTag(this)
-        runLogs = engine.listRunLogs()
+        instantRootEnabled = engine.instantRootEnabled
 
-        refreshInstantRootState()
-        refreshProfiles()
-        refreshTelemetryAndRoot()
-        checkRootMyGalaxy(silent = true)
+        // Move heavy disk/asset/MD5 initialization off the main thread and run APK cleanup
+        // sequentially before update checking to avoid racing on cached APKs.
+        lifecycleScope.launch {
+            val init = withContext(Dispatchers.IO) {
+                engine.initialize()
+                AppUpdater.cleanupOldApks(this@MainActivity)
+                StartupData(
+                    wacom = WacomEngine.listProfiles(this@MainActivity),
+                    ksudNext = KsudNextProfiles.list(this@MainActivity),
+                    ksudNextSel = KsudNextProfiles.selected(this@MainActivity)?.id ?: "",
+                    ksudClassic = KsudClassicProfiles.list(this@MainActivity),
+                    ksudClassicSel = KsudClassicProfiles.selected(this@MainActivity)?.id ?: "",
+                    logs = engine.listRunLogs(),
+                    samsungProblem = TimerEngine.samsungManagerProblem(this@MainActivity),
+                    helperInstalled = InstantRoot(this@MainActivity).isHelperInstalled(),
+                )
+            }
+            wacomProfiles = init.wacom
+            ksudNextProfiles = init.ksudNext
+            ksudNextProfileId = init.ksudNextSel
+            ksudClassicProfiles = init.ksudClassic
+            ksudClassicProfileId = init.ksudClassicSel
+            runLogs = init.logs
+            timerSamsungManagerProblem = init.samsungProblem
+            instantRootEnabled = engine.instantRootEnabled
+            instantRootInstalled = init.helperInstalled
+            syncBootReceiverEnabled()
+            refreshProfiles()
+            refreshTimerCatalog()
+            refreshTelemetryAndRoot()
+            checkRootMyGalaxy(silent = true)
 
-        // Silent background checks (6h cached + ETag rate-limit safe) + cleanup stale update APKs.
-        lifecycleScope.launch(Dispatchers.IO) { AppUpdater.cleanupOldApks(this@MainActivity) }
-        val resumePendingInstall = AppUpdater.pendingInstallTag(this).isNotEmpty()
-        if (autoCheckAppUpdates || resumePendingInstall) {
-            checkAppUpdates(forceRefresh = false, openSheet = resumePendingInstall)
+            val resumePendingInstall = AppUpdater.pendingInstallTag(this@MainActivity).isNotEmpty()
+            if (autoCheckAppUpdates || resumePendingInstall) {
+                checkAppUpdates(forceRefresh = false, openSheet = resumePendingInstall)
+            }
+            checkKsudUpdates(forceRefresh = false)
         }
-        checkKsudUpdates(forceRefresh = false)
 
         setContent {
             @Suppress("UNUSED_EXPRESSION") permissionTick
@@ -383,7 +414,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             try {
                                 val ok = withContext(Dispatchers.IO) {
                                     WacomEngine.clean(this@MainActivity) { line ->
-                                        runOnUiThread { engine.appendLog("[Wacom] $line") }
+                                        engine.appendLog("[Wacom] $line")
                                     }
                                 }
                                 newMethodProgress = if (ok) 100 else 98
@@ -462,7 +493,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             try {
                                 val ok = withContext(Dispatchers.IO) {
                                     TimerEngine.clean { line ->
-                                        runOnUiThread { engine.appendLog("[Timer] $line") }
+                                        engine.appendLog("[Timer] $line")
                                     }
                                 }
                                 newMethodProgress = if (ok) 100 else 98
@@ -491,6 +522,11 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                             .putBoolean(NewMethodBootReceiver.PREF_NEXT, ksuNextMode)
                             .putBoolean(NewMethodBootReceiver.PREF_AUTO_SOFT_REBOOT, newMethodSoftReboot)
                             .apply()
+                        if (enabled && Build.VERSION.SDK_INT >= 33) {
+                            runCatching {
+                                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 103)
+                            }
+                        }
                         syncBootReceiverEnabled()
                     }
 
@@ -711,7 +747,11 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         superuserNeededVisible = false
                         restartKsuManager()
                     }
-                    override fun onDismissSuperuserNeeded() { superuserNeededVisible = false }
+                    override fun onDismissSuperuserNeeded() {
+                        superuserNeededVisible = false
+                        instantRootPollJob?.cancel()
+                        instantRootPollJob = null
+                    }
                     override fun onInjectContinue() {
                         injectConfirmVisible = false
                         continueInstantRootSetup()
@@ -905,8 +945,11 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
 
     override fun onDestroy() {
         appDownloadJob?.cancel()
+        instantRootPollJob?.cancel()
         super.onDestroy()
         Shizuku.removeRequestPermissionResultListener(this)
+        Shizuku.removeBinderReceivedListener(binderReceivedListener)
+        Shizuku.removeBinderDeadListener(binderDeadListener)
     }
 
     override fun onResume() {
@@ -1099,8 +1142,13 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun openActiveManager() {
-        val (installed, pkg) = engine.isKsuManagerInstalled(ksuNextMode)
-        if (!installed) {
+        val pkg = if (rootMethod.needsShizuku) {
+            selectedManager()?.packageName
+        } else {
+            val (installed, p) = engine.isKsuManagerInstalled(ksuNextMode)
+            if (installed) p else null
+        }
+        if (pkg.isNullOrBlank()) {
             Toast.makeText(this, R.string.manager_not_installed, Toast.LENGTH_LONG).show()
             return
         }
@@ -1108,6 +1156,8 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
         if (intent != null) {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { startActivity(intent) }
+        } else {
+            Toast.makeText(this, R.string.manager_not_installed, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1185,6 +1235,17 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     // ------------------------------------------------------------------
     // Wacom HID / POSIX timer (Shizuku shell methods)
     // ------------------------------------------------------------------
+
+    private data class StartupData(
+        val wacom: List<WacomProfileOption>,
+        val ksudNext: List<KsudNextProfile>,
+        val ksudNextSel: String,
+        val ksudClassic: List<KsudClassicProfiles.ClassicProfile>,
+        val ksudClassicSel: String,
+        val logs: List<RunLogFile>,
+        val samsungProblem: String?,
+        val helperInstalled: Boolean,
+    )
 
     private data class TelemetryProbe(
         val active: Boolean,
@@ -1584,6 +1645,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun launchNewMethod() {
+        if (engine.running.value) return
         engine.clearLogs()
         val flavorLabel = if (ksuNextMode) "KernelSU Next" else "KernelSU"
         val profileLabel = "DirtyFrag ($flavorLabel)"
@@ -1666,6 +1728,13 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                                 engine.appendLog(line)
                             }
                         }
+                        runCatching {
+                            engine.updateFinalizedRunLog(
+                                "Success",
+                                profileLabel,
+                                android.os.SystemClock.elapsedRealtime() - t0,
+                            )
+                        }
                         if (!newMethodSoftReboot || !postOk) {
                             delay(2_000)
                             restartKsuManager()
@@ -1704,6 +1773,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun launchRun() {
+        if (engine.running.value) return
         val profile = engine.profileByName(selectedProfileName) ?: return
         val wantShizuku = RootEngine.profileNeedsShizuku(profile.name) || profile.useShizuku
 
@@ -1784,7 +1854,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
     }
 
     private fun syncBootReceiverEnabled() {
-        val enabled = newMethodBootEnabled || instantRootEnabled
+        val enabled = !rootMethod.needsShizuku && (newMethodBootEnabled || instantRootEnabled)
         val cn = ComponentName(this, NewMethodBootReceiver::class.java)
         runCatching {
             packageManager.setComponentEnabledSetting(
@@ -1864,7 +1934,8 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                 )
             }
         }
-        lifecycleScope.launch {
+        instantRootPollJob?.cancel()
+        instantRootPollJob = lifecycleScope.launch {
             instant.record(getString(R.string.instant_root_setup_start))
             instant.record(getString(R.string.instant_root_setup_su_wait))
             var suOut = withContext(Dispatchers.IO) { instant.suId(timeoutSec = 8) }
@@ -1899,7 +1970,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         withContext(Dispatchers.IO) {
                             runCatching {
                                 df.root.DFBridge.stageKsud(
-                                    this@MainActivity, ksuNextMode, newMethodSoftReboot,
+                                    this@MainActivity, ksuNextMode, if (ksuNextMode) false else newMethodSoftReboot,
                                     object : df.root.IReporter { override fun report(msg: String?) {} },
                                     null,
                                 )
@@ -1955,7 +2026,7 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                     val staged = withContext(Dispatchers.IO) {
                         runCatching {
                             df.root.DFBridge.stageKsud(
-                                this@MainActivity, ksuNextMode, newMethodSoftReboot,
+                                this@MainActivity, ksuNextMode, if (ksuNextMode) false else newMethodSoftReboot,
                                 object : df.root.IReporter { override fun report(msg: String?) {} },
                                 null,
                             )
@@ -1999,24 +2070,21 @@ class MainActivity : ComponentActivity(), Shizuku.OnRequestPermissionResultListe
                         NotificationChannel("auto_root", "Auto-root", NotificationManager.IMPORTANCE_DEFAULT),
                     )
                 }
-                val open = packageManager.getLaunchIntentForPackage(packageName)
+                val open = (packageManager.getLaunchIntentForPackage(packageName)
+                    ?: Intent(this@MainActivity, MainActivity::class.java))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 val n = Notification.Builder(this@MainActivity, "auto_root")
                     .setSmallIcon(android.R.drawable.stat_sys_download)
                     .setContentTitle("UniRoot Next — Instant Root")
                     .setContentText(getString(R.string.instant_root_soft_reboot_notif))
                     .setAutoCancel(true)
                     .setOngoing(true)
-                    .apply {
-                        open?.let {
-                            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            setContentIntent(
-                                PendingIntent.getActivity(
-                                    this@MainActivity, 3, it,
-                                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                                ),
-                            )
-                        }
-                    }
+                    .setContentIntent(
+                        PendingIntent.getActivity(
+                            this@MainActivity, 3, open,
+                            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                        ),
+                    )
                     .build()
                 nm.notify(45, n)
             }

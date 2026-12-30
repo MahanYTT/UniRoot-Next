@@ -8,6 +8,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /**
  * GitHub side of the app.
@@ -66,7 +67,13 @@ class GitHubSupport(private val context: Context) {
      * its own kernel module, so the .ko path reuses the ksud file).
      */
     fun downloadRmgProfile(target: RmgTarget): DeviceProfile {
-        val dir = File(File(context.filesDir, "rmg"), target.payloadId).apply { mkdirs() }
+        require(SAFE_ID_RE.matches(target.payloadId)) { "Invalid RMG payloadId: ${target.payloadId}" }
+        val rmgRoot = File(context.filesDir, "rmg").apply { mkdirs() }
+        val dir = File(rmgRoot, target.payloadId)
+        require(dir.canonicalPath.startsWith(rmgRoot.canonicalPath + File.separator)) {
+            "Unsafe RMG payload directory"
+        }
+        dir.mkdirs()
         val exploit = downloadArtifact(target.exploitUrl, target.exploitSize, File(dir, "cve-2026-43499-app.so"))
         val ksud = downloadArtifact(target.ksudUrl, target.ksudSize, File(dir, "ksud"))
         return DeviceProfile(
@@ -102,21 +109,30 @@ class GitHubSupport(private val context: Context) {
         val tag = release.getString("tag_name")
         val assets = release.getJSONArray("assets")
         var ksudUrl: String? = null
+        var ksudSha: String? = null
         var koUrl: String? = null
+        var koSha: String? = null
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
+            val digest = parseAssetSha256(a)
             when (a.getString("name")) {
-                "ksud-aarch64-linux-android" -> ksudUrl = a.getString("browser_download_url")
-                "lkm-aarch64-${kmi}_kernelsu.ko" -> koUrl = a.getString("browser_download_url")
+                "ksud-aarch64-linux-android" -> {
+                    ksudUrl = a.getString("browser_download_url")
+                    ksudSha = digest
+                }
+                "lkm-aarch64-${kmi}_kernelsu.ko" -> {
+                    koUrl = a.getString("browser_download_url")
+                    koSha = digest
+                }
             }
         }
         requireNotNull(ksudUrl) { "No ksud-aarch64-linux-android asset in $tag" }
         destDir.mkdirs()
-        val ksudFile = downloadArtifact(ksudUrl, -1L, File(destDir, "ksud-kernelsu-latest"))
+        val ksudFile = downloadArtifact(ksudUrl, -1L, File(destDir, "ksud-kernelsu-latest"), expectedSha256 = ksudSha)
         log("[KernelSU] Downloaded ksud from KernelSU $tag")
         var koFile: File? = null
         if (koUrl != null) {
-            koFile = downloadArtifact(koUrl, -1L, File(destDir, "kernelsu-kernelsu-latest.ko"))
+            koFile = downloadArtifact(koUrl, -1L, File(destDir, "kernelsu-kernelsu-latest.ko"), expectedSha256 = koSha)
             log("[KernelSU] Downloaded module $kmi from KernelSU $tag")
         } else {
             log("[KernelSU] KernelSU $tag publishes no prebuilt module for $kmi; keeping current .ko")
@@ -136,16 +152,17 @@ class GitHubSupport(private val context: Context) {
         val release = JSONObject(downloadText("https://api.github.com/repos/tiann/kernelSU/releases/latest", MAX_RELEASE_BYTES))
         val tag = release.getString("tag_name")
         val assets = release.getJSONArray("assets")
-        val apks = mutableListOf<Pair<String, String>>() // name → url
+        val apks = mutableListOf<Triple<String, String, String?>>() // name, url, sha256
         for (i in 0 until assets.length()) {
-            val name = assets.getJSONObject(i).getString("name")
-            if (name.endsWith(".apk")) apks.add(name to assets.getJSONObject(i).getString("browser_download_url"))
+            val a = assets.getJSONObject(i)
+            val name = a.getString("name")
+            if (name.endsWith(".apk")) apks.add(Triple(name, a.getString("browser_download_url"), parseAssetSha256(a)))
         }
-        val apkUrl = apks.firstOrNull { it.first.matches(Regex("KernelSU_v[0-9].*-release\\.apk")) }?.second
-            ?: apks.firstOrNull { !it.first.contains("debug", ignoreCase = true) }?.second
-        requireNotNull(apkUrl) { "No manager APK in $tag" }
+        val chosen = apks.firstOrNull { it.first.matches(Regex("KernelSU_v[0-9].*-release\\.apk")) }
+            ?: apks.firstOrNull { !it.first.contains("debug", ignoreCase = true) }
+        requireNotNull(chosen) { "No manager APK in $tag" }
         destDir.mkdirs()
-        return downloadArtifact(apkUrl, -1L, File(destDir, "manager-kernelsu.apk"))
+        return downloadArtifact(chosen.second, -1L, File(destDir, "manager-kernelsu.apk"), expectedSha256 = chosen.third)
     }
 
     /** Leading three-part kernel version, same extraction as Root My Galaxy. */
@@ -163,25 +180,49 @@ class GitHubSupport(private val context: Context) {
         return "$RMG_RAW/$commit/${url.removePrefix(RMG_RAW_MAIN)}"
     }
 
-    private fun downloadArtifact(url: String, expectedSize: Long, dest: File): File {
+    private fun parseAssetSha256(asset: JSONObject): String? {
+        if (asset.isNull("digest")) return null
+        return asset.optString("digest", "")
+            .removePrefix("sha256:")
+            .trim()
+            .takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+            ?.lowercase()
+    }
+
+    private fun downloadArtifact(url: String, expectedSize: Long, dest: File, expectedSha256: String? = null): File {
         val tmp = File(dest.parentFile, dest.name + ".part")
         val conn = open(url)
-        conn.inputStream.use { input ->
-            FileOutputStream(tmp).use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var total = 0L
-                while (true) {
-                    val n = input.read(buffer)
-                    if (n < 0) break
-                    total += n
-                    if (expectedSize > 0 && total > expectedSize) { conn.disconnect(); require(false) { "Artifact larger than expected" } }
-                    output.write(buffer, 0, n)
+        val sha = MessageDigest.getInstance("SHA-256")
+        try {
+            conn.inputStream.use { input ->
+                FileOutputStream(tmp).use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0L
+                    val maxAllowed = if (expectedSize > 0) expectedSize else MAX_ARTIFACT_BYTES
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= maxAllowed) { "Artifact larger than expected" }
+                        output.write(buffer, 0, n)
+                        sha.update(buffer, 0, n)
+                    }
+                    output.fd.sync()
+                    require(expectedSize < 0 || total == expectedSize) { "Incomplete download ($total/$expectedSize)" }
                 }
-                output.fd.sync()
-                if (expectedSize >= 0 && total != expectedSize) { conn.disconnect(); require(false) { "Incomplete download ($total/$expectedSize)" } }
             }
+            if (expectedSha256 != null) {
+                val actual = sha.digest().joinToString("") { "%02x".format(it) }
+                require(actual.equals(expectedSha256, ignoreCase = true)) {
+                    "SHA-256 mismatch for ${dest.name}"
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        } finally {
+            conn.disconnect()
         }
-        conn.disconnect()
         if (dest.exists()) dest.delete()
         require(tmp.renameTo(dest)) { "Cannot finalize ${dest.name}" }
         dest.setReadable(true, false)
@@ -191,30 +232,48 @@ class GitHubSupport(private val context: Context) {
 
     private fun downloadText(url: String, maximum: Int): String {
         val conn = open(url)
-        val bytes = conn.inputStream.use { input ->
-            val output = ByteArrayOutputStream()
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                require(output.size() + n <= maximum) { "Response too large" }
-                output.write(buffer, 0, n)
+        val bytes = try {
+            conn.inputStream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    require(output.size() + n <= maximum) { "Response too large" }
+                    output.write(buffer, 0, n)
+                }
+                output.toByteArray()
             }
-            output.toByteArray()
+        } finally {
+            conn.disconnect()
         }
-        conn.disconnect()
         return bytes.toString(Charsets.UTF_8)
     }
 
-    private fun open(url: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+    private fun isAllowedGithubUrl(rawUrl: String): Boolean = runCatching {
+        val u = URL(rawUrl)
+        u.protocol.equals("https", ignoreCase = true) && u.host.lowercase() in ALLOWED_GITHUB_HOSTS
+    }.getOrDefault(false)
+
+    private fun open(url: String): HttpURLConnection {
+        require(isAllowedGithubUrl(url)) { "Untrusted URL rejected: $url" }
+        return (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 60_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "UniRoot/${unirootVersionName(context)}")
             connect()
-            require(responseCode == HttpURLConnection.HTTP_OK) { "HTTP $responseCode for $url" }
+            if (!isAllowedGithubUrl(this.url.toString())) {
+                disconnect()
+                throw IllegalArgumentException("Redirect to untrusted host rejected")
+            }
+            if (responseCode != HttpURLConnection.HTTP_OK) {
+                val code = responseCode
+                disconnect()
+                throw IllegalArgumentException("HTTP $code for $url")
+            }
         }
+    }
 
     private fun unirootVersionName(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
@@ -231,5 +290,14 @@ class GitHubSupport(private val context: Context) {
         private const val MAX_COMMIT_RESPONSE_BYTES = 16 * 1024
         private const val MAX_MANIFEST_BYTES = 256 * 1024
         private const val MAX_RELEASE_BYTES = 512 * 1024
+        private const val MAX_ARTIFACT_BYTES = 128L * 1024L * 1024L
+        private val SAFE_ID_RE = Regex("^[A-Za-z0-9._-]+$")
+        private val ALLOWED_GITHUB_HOSTS = setOf(
+            "github.com",
+            "api.github.com",
+            "raw.githubusercontent.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+        )
     }
 }

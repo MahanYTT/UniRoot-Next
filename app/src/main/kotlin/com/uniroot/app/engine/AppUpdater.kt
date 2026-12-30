@@ -148,7 +148,33 @@ object AppUpdater {
 
     private const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L // 6 hours
     private const val MAX_API_BYTES = 512 * 1024
+    private const val MAX_SHA_ASSET_BYTES = 64 * 1024
     private const val SPACE_MARGIN_BYTES = 64L * 1024L * 1024L
+    private val ALLOWED_GITHUB_HOSTS = setOf(
+        "github.com",
+        "api.github.com",
+        "raw.githubusercontent.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
+
+    private fun isAllowedGithubUrl(rawUrl: String): Boolean = runCatching {
+        val u = URL(rawUrl)
+        u.protocol.equals("https", ignoreCase = true) && u.host.lowercase() in ALLOWED_GITHUB_HOSTS
+    }.getOrDefault(false)
+
+    private fun sha256File(file: File): String? = runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(65_536)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        md.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
 
     fun updatesDir(context: Context): File = File(context.filesDir, "updates").apply { mkdirs() }
 
@@ -286,16 +312,17 @@ object AppUpdater {
     }
 
     private fun evaluateAgainstCurrent(context: Context, release: AppReleaseInfo, checkedAtMs: Long): AppUpdateUiState {
-        // If we already downloaded & verified this release before Android restarted the process
-        // (e.g., when granting "Allow install unknown apps"), resume directly at ReadyToInstall!
-        findVerifiedDownloadedApk(context, release)?.let { return it }
-
         val remoteVer = SemVer.parse(release.versionName)
         val localVer = SemVer.parse(BuildConfig.VERSION_NAME)
         val isNewer = if (remoteVer != null && localVer != null) {
             remoteVer > localVer
         } else {
             release.versionName != BuildConfig.VERSION_NAME
+        }
+        // Only resume a cached APK when the release is actually newer (or was explicitly
+        // queued before granting "Allow install unknown apps").
+        if (isNewer || pendingInstallTag(context) == release.tag) {
+            findVerifiedDownloadedApk(context, release)?.let { return it }
         }
         return if (isNewer) {
             AppUpdateUiState.Available(release)
@@ -304,17 +331,29 @@ object AppUpdater {
         }
     }
 
-    /** Reuses a previously downloaded APK on disk if size, packageName, and release signature still verify. */
+    /** Reuses a previously downloaded APK on disk if size, SHA-256, packageName, and release signature still verify. */
     private fun findVerifiedDownloadedApk(context: Context, release: AppReleaseInfo): AppUpdateUiState? {
         val safeTag = release.tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val file = File(updatesDir(context), "uniroot-$safeTag.apk")
         if (!file.isFile || file.length() == 0L) return null
         if (release.apkSizeBytes > 0L && file.length() != release.apkSizeBytes) return null
+        val expectedSha = release.expectedSha256
+        if (expectedSha != null) {
+            val actualSha = sha256File(file) ?: return null
+            if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                runCatching { file.delete() }
+                return null
+            }
+        }
         val archiveInfo = getArchiveInfo(context.packageManager, file.absolutePath) ?: return null
         if (archiveInfo.packageName != context.packageName) return null
         if (!signaturesCompatible(context, archiveInfo)) return null
         val downgrade = archiveInfo.longVersionCode < BuildConfig.VERSION_CODE.toLong()
-        val summary = "Cached APK verified · Release signature match"
+        val summary = if (expectedSha != null) {
+            "Cached APK verified (SHA-256 + release signature)"
+        } else {
+            "Cached APK verified · Release signature match"
+        }
         return if (context.packageManager.canRequestPackageInstalls()) {
             AppUpdateUiState.ReadyToInstall(release, file.absolutePath, summary, downgrade)
         } else {
@@ -328,7 +367,8 @@ object AppUpdater {
         if (tag.isEmpty()) return null
         val versionName = tag.removePrefix("v").removePrefix("V")
         val publishedAt = obj.optString("published_at", "").trim()
-        val htmlUrl = obj.optString("html_url", RELEASES_URL).trim().ifEmpty { RELEASES_URL }
+        val htmlUrlRaw = obj.optString("html_url", RELEASES_URL).trim()
+        val htmlUrl = if (isAllowedGithubUrl(htmlUrlRaw)) htmlUrlRaw else RELEASES_URL
         val body = if (obj.isNull("body")) "" else obj.optString("body", "").trim()
 
         val assets = obj.optJSONArray("assets") ?: return null
@@ -384,6 +424,7 @@ object AppUpdater {
     }
 
     private fun fetchShaFromAsset(url: String, apkName: String): String? = runCatching {
+        if (!isAllowedGithubUrl(url)) return null
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 10_000
@@ -393,7 +434,18 @@ object AppUpdater {
         try {
             conn.connect()
             if (conn.responseCode !in 200..299) return null
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            if (!isAllowedGithubUrl(conn.url.toString())) return null
+            val text = conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(4096)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (out.size() + n > MAX_SHA_ASSET_BYTES) error("SHA asset too large")
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            }
             extractShaFromText(text, apkName)
                 ?: Regex("""\b([0-9a-fA-F]{64})\b""").find(text)?.groupValues?.get(1)?.lowercase()
         } finally {
@@ -431,6 +483,9 @@ object AppUpdater {
             if (f != finalFile) runCatching { f.delete() }
         }
 
+        if (!isAllowedGithubUrl(release.apkUrl)) {
+            return@withContext AppUpdateUiState.Error("Untrusted download URL rejected.", release)
+        }
         val shaDigest = MessageDigest.getInstance("SHA-256")
         val conn = (URL(release.apkUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20_000
@@ -444,6 +499,9 @@ object AppUpdater {
             conn.connect()
             if (conn.responseCode !in 200..299) {
                 return@withContext AppUpdateUiState.Error("Download failed (HTTP ${conn.responseCode}).", release)
+            }
+            if (!isAllowedGithubUrl(conn.url.toString())) {
+                return@withContext AppUpdateUiState.Error("Redirect to untrusted host rejected.", release)
             }
             val total = if (release.apkSizeBytes > 0) release.apkSizeBytes else conn.contentLengthLong
             var read = 0L
@@ -515,8 +573,8 @@ object AppUpdater {
             onVerifying(true, null)
             "SHA-256 verified (${actualSha.take(12)}…)"
         } else {
-            onVerifying(true, null)
-            "SHA-256: ${actualSha.take(12)}…"
+            onVerifying(null, null)
+            "SHA-256 not published (${actualSha.take(12)}…)"
         }
 
         // Verification Step 2: APK archive package & signing certificate
@@ -542,7 +600,7 @@ object AppUpdater {
             }
             return@withContext AppUpdateUiState.Error(msg, release)
         }
-        onVerifying(true, true)
+        onVerifying(if (expected != null) true else null, true)
 
         val downgrade = archiveInfo.longVersionCode < BuildConfig.VERSION_CODE.toLong()
         val fullSummary = "$shaSummary · Release signature verified"

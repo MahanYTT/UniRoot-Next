@@ -1,5 +1,6 @@
 package com.uniroot.app.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -84,6 +87,7 @@ internal fun UniSettingsTab(
     val u = LocalUniColors.current
     val listState = rememberLazyListState()
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
 
     var confirmResetProfiles by remember { mutableStateOf(false) }
     var confirmUninstallHelper by remember { mutableStateOf(false) }
@@ -91,7 +95,8 @@ internal fun UniSettingsTab(
 
     LaunchedEffect(state.settingsScrollTarget) {
         if (state.settingsScrollTarget == "legacy") {
-            listState.animateScrollToItem(4)
+            val targetIdx = if (state.method == ExploitMethod.DirtyFrag) 4 else 2
+            listState.animateScrollToItem(targetIdx)
             actions.onConsumeSettingsScrollTarget()
         }
     }
@@ -657,7 +662,10 @@ internal fun UniSettingsTab(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next") }
+                                .clickable {
+                                    runCatching { uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next") }
+                                        .onFailure { Toast.makeText(context, "No browser app available", Toast.LENGTH_SHORT).show() }
+                                }
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -693,7 +701,10 @@ internal fun UniSettingsTab(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MiuixTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next/issues") }
+                                .clickable {
+                                    runCatching { uriHandler.openUri("https://github.com/MahanYTT/UniRoot-Next/issues") }
+                                        .onFailure { Toast.makeText(context, "No browser app available", Toast.LENGTH_SHORT).show() }
+                                }
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -864,7 +875,7 @@ private fun DynamicKsudRow(
         )
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .clip(CircleShape)
                 .background(u.roseContainer)
                 .clickable { onDelete() },
