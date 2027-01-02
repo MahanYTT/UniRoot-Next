@@ -273,8 +273,9 @@ public final class DFBridge {
         // in filesDir/ksud-next — staged verbatim.
         java.io.File dyn = com.uniroot.app.newmethod.KsudNextProfiles.selectedFile(context);
         if (dyn != null && dyn.isFile()) {
-            copyFile(dyn, ksudDest);
-            disableLegacyNextLateLoadSoftReboot(ksudDest);
+            copyFile(dyn, ksudNextReal);
+            disableLegacyNextLateLoadSoftReboot(ksudNextReal);
+            stageAsset(context, "df/ksud-once-next.sh", ksudDest, reporter);
             reporter.report("staged DYNAMIC ksud " + dyn.getName()
                     + " (" + dyn.length() + " bytes)\n");
             return;
@@ -289,8 +290,9 @@ public final class DFBridge {
             stageAsset(context, "df/ksud-wrapper-next.sh", ksudDest, reporter);
             return;
         }
-        stageAsset(context, asset, ksudDest, reporter);
-        disableLegacyNextLateLoadSoftReboot(ksudDest);
+        stageAsset(context, asset, ksudNextReal, reporter);
+        disableLegacyNextLateLoadSoftReboot(ksudNextReal);
+        stageAsset(context, "df/ksud-once-next.sh", ksudDest, reporter);
     }
 
     /**
