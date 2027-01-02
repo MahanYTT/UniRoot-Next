@@ -1368,7 +1368,17 @@ object TimerEngine {
         if (help.rc != 0) return "soft restart unavailable: $ksud has no soft-reboot subcommand"
         val before = probeBootState()
         try {
-            val cmd = "cd / && setsid /system/bin/su -c ${q("$ksud soft-reboot")} " +
+            // Stop Samsung's bootchecker (class late_start, oneshot) if still alive from boot;
+            // `ksud soft-reboot` only stops class main, so a stale bootchecker waking up while
+            // `sys.boot_completed=0` and `bootanim` is running sets `bootchecker_timeout` and
+            // triggers a staged Google Mainline rollback + hard reboot.
+            val softRebootCmd =
+                "if [ \"\$(getprop init.svc.bootchecker 2>/dev/null)\" = running ]; then " +
+                    "setprop ctl.stop bootchecker 2>/dev/null || true; " +
+                    "i=0; while [ \$i -lt 20 ] && [ \"\$(getprop init.svc.bootchecker 2>/dev/null)\" = running ]; do " +
+                    "sleep 0.1 2>/dev/null || sleep 1; i=\$((i+1)); done; " +
+                    "fi; $ksud soft-reboot"
+            val cmd = "cd / && setsid /system/bin/su -c ${q(softRebootCmd)} " +
                 ">${q(SOFT_RESTART_LOG)} 2>&1 </dev/null &"
             ShizukuShell.run(cmd, 10_000L)
         } catch (t: Throwable) {

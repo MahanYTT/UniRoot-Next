@@ -229,6 +229,28 @@ object DfEngine {
             }
 
             if (canFullSoftReboot) {
+                // On Samsung One UI, `bootchecker` (class late_start, oneshot) stays alive for
+                // ~60s+ after boot and is NOT stopped by `ksud soft-reboot`'s `stop` (which only
+                // stops class main). If its countdown expires while `ksud soft-reboot` has reset
+                // `sys.boot_completed=0` and restarted `bootanim`, `bootchecker` sets
+                // `sys.init.updatable_crashing=1` (`bootchecker_timeout`), causing Android's
+                // RollbackPackageHealthObserver to roll back staged Google Mainline updates and
+                // trigger a second hard reboot.
+                val stoppedBootchecker = runSu(
+                    "if [ \"\$(getprop init.svc.bootchecker 2>/dev/null)\" = running ]; then " +
+                        "setprop ctl.stop bootchecker 2>/dev/null || true; " +
+                        "i=0; while [ \$i -lt 20 ] && [ \"\$(getprop init.svc.bootchecker 2>/dev/null)\" = running ]; do " +
+                        "sleep 0.1 2>/dev/null || sleep 1; i=\$((i+1)); done; " +
+                        "exit 0; " +
+                        "fi; exit 1"
+                )
+                if (stoppedBootchecker) {
+                    report("[Engine] Stopped running Samsung bootchecker before soft reboot.")
+                }
+                if (isCancelled() || Thread.currentThread().isInterrupted) {
+                    report("[Engine] Soft reboot cancelled.")
+                    return PostRootStatus.CANCELLED
+                }
                 report("[Engine] Triggering full KernelSU Next soft reboot (/data/adb/ksud soft-reboot)…")
                 // Once invoked, ksud soft-reboot daemonizes and stops userspace; never issue a
                 // second ctl.restart zygote on timeout or process disconnect.
