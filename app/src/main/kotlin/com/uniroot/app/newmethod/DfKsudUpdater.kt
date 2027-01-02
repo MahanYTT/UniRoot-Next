@@ -649,10 +649,19 @@ object DfKsudUpdater {
         }
 
         val slots = HashMap<String, Stream>()
+        val duplicateKmis = HashSet<String>()
         for (s in streams) {
             if (s.kind == "ko" && s.kmi.isNotEmpty()) {
-                check(s.kmi !in slots) { "Duplicate KMI slot ${s.kmi}" }
-                slots[s.kmi] = s
+                if (s.kmi in duplicateKmis) continue
+                if (s.kmi in slots) {
+                    // e.g. KernelSU-Next v3.5.0 ships both android17-6.18-kg5 and -kg6;
+                    // treat colliding slots as ambiguous instead of aborting the whole update.
+                    slots.remove(s.kmi)
+                    duplicateKmis.add(s.kmi)
+                    say("[!] Duplicate KMI slot ${s.kmi} — marking ambiguous and skipping")
+                } else {
+                    slots[s.kmi] = s
+                }
             }
         }
 
