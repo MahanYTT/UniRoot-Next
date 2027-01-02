@@ -648,20 +648,10 @@ object DfKsudUpdater {
             say("    Matched ${refHashes.size}/${neededKmis.size} ambiguous references")
         }
 
-        val slots = HashMap<String, Stream>()
-        val duplicateKmis = HashSet<String>()
+        val slotsByKmi = HashMap<String, MutableList<Stream>>()
         for (s in streams) {
             if (s.kind == "ko" && s.kmi.isNotEmpty()) {
-                if (s.kmi in duplicateKmis) continue
-                if (s.kmi in slots) {
-                    // e.g. KernelSU-Next v3.5.0 ships both android17-6.18-kg5 and -kg6;
-                    // treat colliding slots as ambiguous instead of aborting the whole update.
-                    slots.remove(s.kmi)
-                    duplicateKmis.add(s.kmi)
-                    say("[!] Duplicate KMI slot ${s.kmi} — marking ambiguous and skipping")
-                } else {
-                    slots[s.kmi] = s
-                }
+                slotsByKmi.getOrPut(s.kmi) { ArrayList() }.add(s)
             }
         }
 
@@ -671,11 +661,33 @@ object DfKsudUpdater {
         for (kmi in replacements.keys.sorted()) {
             val raw = replacements[kmi]!!
             check(raw.size >= 4 && raw[0] == 0x7f.toByte()) { "$kmi is not an ELF" }
-            val slot = slots[kmi]
-            if (slot == null) {
-                say("[!] Slot $kmi not found/ambiguous — skipped")
-                continue
+            val candidates = slotsByKmi[kmi].orEmpty()
+            val slot = when (candidates.size) {
+                0 -> {
+                    say("[!] Slot $kmi not found/ambiguous — skipped")
+                    null
+                }
+                1 -> candidates[0]
+                else -> {
+                    // e.g. KernelSU-Next v3.5.0 ships both android17-6.18-kg5 and -kg6.
+                    // Only disambiguate when exactly one candidate matches the replacement vermagic verbatim;
+                    // otherwise fail closed and skip so we never patch the wrong KMI generation.
+                    val repVm = vermagicOf(raw)
+                    val exact = if (repVm.isNotEmpty()) {
+                        candidates.filter { it.vermagic == repVm }
+                    } else {
+                        emptyList()
+                    }
+                    if (exact.size == 1) {
+                        say("[*] Disambiguated $kmi by exact vermagic (${repVm.substringBefore(" ")}) — 1/${candidates.size} matched")
+                        exact[0]
+                    } else {
+                        say("[!] Duplicate KMI slot $kmi (${candidates.size} candidates, ${exact.size} exact vermagic matches) — skipped")
+                        null
+                    }
+                }
             }
+            if (slot == null) continue
             val comp = compressBest(raw, slot.consumed)
                 ?: throw IllegalStateException("$kmi compressed payload exceeds slot budget (${slot.consumed} bytes)")
             plan.add(Plan(kmi, slot, comp, raw))
