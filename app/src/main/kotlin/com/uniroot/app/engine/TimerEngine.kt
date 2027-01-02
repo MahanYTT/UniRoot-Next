@@ -81,12 +81,12 @@ object TimerEngine {
     const val DIRTY_CONF_SUBDIR = "dirty"
     const val SAMSUNG_CONF_SUBDIR = "samsung"
     const val PUSHED_CONF_SUBDIR = "pushed"
-    const val APP_PROTOCOL = 3
+    const val APP_PROTOCOL = 4
     const val MAX_CONF_BYTES = 16384
     const val MAX_OUTPUT = 20000
     const val MAX_BACKUPS = 10
 
-    const val PROTOCOL_MARKER = "TIMER_PROTOCOL=3"
+    const val PROTOCOL_MARKER = "TIMER_PROTOCOL=4"
     const val SAMSUNG_MARKER = "TIMER_SAMSUNG=1"
     const val FORCE_MARKER = "TIMER_FORCE=1"
     const val TARGET_MARKER = "target=lynx"
@@ -255,7 +255,7 @@ object TimerEngine {
     /**
      * Stages the timer binary, extracts all packaged kernel profiles into
      * /data/local/tmp/timer-conf and refreshes the Samsung ksud. The installed
-     * binary is kept when it already speaks protocol 3 (and carries the
+     * binary is kept when it already speaks protocol 4 (and carries the
      * Samsung marker in Samsung mode), unless [forceBinary] is set.
      */
     suspend fun deploy(
