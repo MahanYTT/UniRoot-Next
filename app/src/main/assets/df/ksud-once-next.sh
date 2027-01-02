@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # KernelSU Next launcher for every ksud that needs no staging directory. The engine bind-mounts this file
-# over /system/bin/atrace and runs it; the real ksud is mounted on top and gets the same arguments.
+# over /system/bin/atrace and runs it. It first tries to execute the real ksud directly and only falls back
+# to mounting it over /system/bin/atrace when DEFEX rejects execution from /data.
 # Absolute paths only: no usable PATH in the modprobe context.
 # Until the post-root cleanup, /system/bin/logcat still holds the launcher of the engine. Any root process
 # that runs logcat in that time starts this file again, LSPosed for example, when its daemon fails to start and
@@ -24,18 +25,28 @@ if ! /system/bin/mkdir "$ONCE" 2>/dev/null; then
     exit 0
 fi
 # This file is itself mounted over atrace. Take it off first so atrace is in a known state and the mount stack
-# does not grow, then mount the real ksud and run it. Every exit after this point removes the marker so the run
-# can be retried on the next logcat.
+# does not grow. Every exit after this point removes the marker so the run can be retried on the next logcat.
 if ! /system/bin/umount -l /system/bin/atrace; then
     /system/bin/rmdir "$ONCE" 2>/dev/null
     exit 1
 fi
-if ! /system/bin/mount -o bind "$REAL" /system/bin/atrace; then
-    /system/bin/rmdir "$ONCE" 2>/dev/null
-    exit 1
-fi
-/system/bin/atrace "$@"
+# Preferred path: execute the real ksud directly. This avoids the shared atrace bind and its concurrent
+# unmount race on devices where DEFEX permits execution from /data.
+"$REAL" "$@"
 rc=$?
+# DEFEX rejects a /data exec with EACCES (shell status 126/127) or SIGKILL (137). Only then fall back to the
+# atrace bind; a normal ksud error must not run late-load a second time. The fallback still shares atrace with
+# concurrent logcat calls, but the marker prevents an endless mount loop.
+case "$rc" in
+    126|127|137)
+        if ! /system/bin/mount -o bind "$REAL" /system/bin/atrace; then
+            /system/bin/rmdir "$ONCE" 2>/dev/null
+            exit 1
+        fi
+        /system/bin/atrace "$@"
+        rc=$?
+        ;;
+esac
 if [ "$rc" -ne 0 ]; then
     /system/bin/umount -l /system/bin/atrace
     /system/bin/rmdir "$ONCE" 2>/dev/null
